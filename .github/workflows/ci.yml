@@ -39,8 +39,9 @@ jobs:
       CRISP_TEST_DATABASE_URL: postgresql://crisp:crisp@localhost:5432/crisp
     steps:
       - uses: actions/checkout@v4
-      # rust-toolchain.toml pins the channel and components.
-      - run: rustup show active-toolchain
+      # Installs the channel and components rust-toolchain.toml names. `rustup show`
+      # would accept whatever stable the runner image already has.
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - name: Format check
         run: cargo fmt --check
