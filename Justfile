@@ -74,7 +74,12 @@ wasm:
     cargo build -p crisp-wasm --target wasm32-unknown-unknown --profile wasm-release
     wasm-bindgen --target web --out-dir client/public/crisp-wasm --out-name crisp \
         target/wasm32-unknown-unknown/wasm-release/crisp_wasm.wasm
-    cp client/public/crisp-wasm/crisp.d.ts client/src/generated/crisp.d.ts
+    # The committed copy drops wasm-bindgen's internal closure exports from
+    # `InitOutput`: their names embed crate hashes that change with the rustc
+    # version, and nothing in the client uses them. The built copy in
+    # client/public/crisp-wasm keeps them.
+    grep -vE '^ *readonly wasm_bindgen_[0-9a-f]+___' client/public/crisp-wasm/crisp.d.ts \
+        > client/src/generated/crisp.d.ts
 
 # Run the crisp-wasm tests under Node
 wasm-test:
