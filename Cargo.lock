@@ -2280,8 +2280,7 @@ dependencies = [
 [[package]]
 name = "kynos"
 version = "0.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1e166475029c15bca8fbaea39d2ef54c457b2b018d0b7616f9c847f5c950332"
+source = "git+https://github.com/getkono/kynos?rev=4e9c74921f0ff17dd18f41a9031d89848b175d5b#4e9c74921f0ff17dd18f41a9031d89848b175d5b"
 dependencies = [
  "bytes",
  "futures-core",
@@ -2307,8 +2306,7 @@ dependencies = [
 [[package]]
 name = "kynos-macros"
 version = "0.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc399e2785b907a85cfd460e85e659b8365a2dcf4c126a05ca60d8e496315ae4"
+source = "git+https://github.com/getkono/kynos?rev=4e9c74921f0ff17dd18f41a9031d89848b175d5b#4e9c74921f0ff17dd18f41a9031d89848b175d5b"
 dependencies = [
  "kynos-openapi",
  "proc-macro2",
@@ -2319,8 +2317,7 @@ dependencies = [
 [[package]]
 name = "kynos-openapi"
 version = "0.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9491dcd02268e11d36cb4681c84c887323e55099f8459c33521605f209de7086"
+source = "git+https://github.com/getkono/kynos?rev=4e9c74921f0ff17dd18f41a9031d89848b175d5b#4e9c74921f0ff17dd18f41a9031d89848b175d5b"
 dependencies = [
  "http",
  "indexmap",

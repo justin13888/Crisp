@@ -226,6 +226,7 @@ pub struct Readiness {
 /// touching the database, so a database outage never gets a healthy process
 /// restarted. Use `GET /ready` to decide whether to route traffic to it.
 #[kynos::get("/health")]
+#[kynos::public]
 pub async fn health() -> Json<Health> {
     Json(Health {
         status: HealthStatus::Ok,
@@ -236,6 +237,7 @@ pub async fn health() -> Json<Health> {
 /// otherwise. The ping waits at most the pool's acquire timeout
 /// (`CRISP_DB_ACQUIRE_TIMEOUT_SECS`) for a connection.
 #[kynos::get("/ready")]
+#[kynos::public]
 #[tracing::instrument(level = "debug", skip_all)]
 pub async fn ready(Inject(storage): Inject<Store>) -> Result<Json<Readiness>, ServiceUnavailable> {
     storage
@@ -252,6 +254,7 @@ pub async fn ready(Inject(storage): Inject<Store>) -> Result<Json<Readiness>, Se
 /// operator's abuse contact and terms (`CRISP_ABUSE_CONTACT`,
 /// `CRISP_TERMS_URL`).
 #[kynos::get("/server-info")]
+#[kynos::public]
 pub async fn server_info(
     Inject(platform): Inject<Platform>,
     Inject(settings): Inject<Settings>,
@@ -274,6 +277,7 @@ pub async fn server_info(
 
 /// Lists just the platform keys, for offline endorsement verification.
 #[kynos::get("/platform-keys")]
+#[kynos::public]
 pub async fn platform_keys(Inject(platform): Inject<Platform>) -> Json<Vec<PlatformKeyInfo>> {
     Json(platform_key_info(&platform))
 }

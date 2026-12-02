@@ -117,7 +117,7 @@ pub async fn list_suggestions(
     Inject(storage): Inject<Store>,
     Query(query): Query<SuggestionQuery>,
 ) -> Result<Json<SuggestionList>, ListSuggestionsError> {
-    let caller = admin.into_inner().resolve()?;
+    let caller = admin.into_inner();
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let status = query.status.map(SuggestionStatus::as_str);
     let rows = storage
@@ -147,7 +147,7 @@ pub async fn resolve_suggestion(
     Path(path): Path<SuggestionPath>,
     Json(request): Json<TriageRequest>,
 ) -> Result<Json<SuggestionView>, ResolveSuggestionError> {
-    let caller = admin.into_inner().resolve()?;
+    let caller = admin.into_inner();
     let resolution = SuggestionStatus::from(request.resolution).as_str();
     let outcome = storage
         .resolve_suggestion(path.id, resolution, &caller.account.usr_id, now_epoch())
@@ -183,7 +183,7 @@ pub async fn export_suggestions(
     Inject(storage): Inject<Store>,
     Query(query): Query<ExportQuery>,
 ) -> Result<Json<SuggestionExport>, ExportSuggestionsError> {
-    let caller = admin.into_inner().resolve()?;
+    let caller = admin.into_inner();
     let since = match (query.since, query.after) {
         (None, Some(_)) => return Err(BadRequest::new("`after` needs `since`").into()),
         (since, _) => since.unwrap_or(i64::MIN),

@@ -7,12 +7,13 @@ use kynos::error::rejection::AuthRejection;
 use kynos::prelude::*;
 use kynos::security::auth::{Scoped, Scopes};
 use kynos::security::carrier::BearerToken;
-use kynos::security::{Authenticator, Authorizer, Scope};
+use kynos::security::carrier::presented::Presented;
+use kynos::security::{Authenticator, Authorizer, Head, Scope};
 
 use sea_orm::DbErr;
 
 use crate::db::account;
-use crate::error::DbFailure;
+use crate::error::{DbFailure, Internal, ServiceUnavailable};
 use crate::state::App;
 
 /// An authenticated caller: the account a valid session token resolves to.
@@ -27,30 +28,34 @@ pub struct AuthAccount {
     pub issued_at: i64,
 }
 
-/// What the authenticator made of a presented bearer token: the caller's
-/// account, or the database failure that kept it from deciding.
+/// What the session guard fails with: kynos's own 401 or 403 for a token it
+/// judged, or Crisp's 503 or 500 when the session lookup itself failed.
 ///
 /// A failed lookup is not a 401: that would tell every signed-in client its
-/// session is invalid. kynos's own refusals cannot answer it either:
-/// `AuthRejection::unavailable` renders an outage as kynos's 503 problem,
-/// without the `code` member every Crisp problem carries (kynos#1422), and
-/// no refusal is a 500 (kynos#1421). So the authenticator refuses (401) only
-/// a token it positively found unknown, expired, or orphaned; when the lookup
-/// itself fails it lets the request through carrying the failure, and the
-/// handler answers it through [`SessionLookup::resolve`] — 503 for an outage,
-/// 500 otherwise. Every guarded handler must resolve it before doing
-/// anything else; `tests/tour/admin_guard.rs` holds every `/admin` route to that.
-#[derive(Debug)]
-pub struct SessionLookup(Result<AuthAccount, DbFailure>);
+/// session is invalid. So the authenticator refuses (401) only a token it
+/// positively found unknown, expired, or orphaned, and answers a lookup the
+/// database interrupted itself, with the problem body (`code` included) a
+/// handler's own database failure gets: 503 for an outage, 500 otherwise.
+/// No guarded handler runs on a credential nobody checked.
+#[derive(Debug, thiserror::Error, kynos::ApiError)]
+pub enum SessionError {
+    /// The token was refused (401) or lacks a demanded scope (403).
+    #[error(transparent)]
+    Rejected(#[from] AuthRejection),
+    /// See [`Internal`].
+    #[error(transparent)]
+    Internal(#[from] Internal),
+    /// See [`ServiceUnavailable`].
+    #[error(transparent)]
+    ServiceUnavailable(#[from] ServiceUnavailable),
+}
 
-impl SessionLookup {
-    /// The authenticated caller.
-    ///
-    /// # Errors
-    ///
-    /// Returns the [`DbFailure`] that interrupted the session lookup.
-    pub fn resolve(self) -> Result<AuthAccount, DbFailure> {
-        self.0
+impl From<DbFailure> for SessionError {
+    fn from(failure: DbFailure) -> Self {
+        match failure {
+            DbFailure::Unavailable(e) => Self::ServiceUnavailable(e),
+            DbFailure::Internal(e) => Self::Internal(e),
+        }
     }
 }
 
@@ -66,7 +71,7 @@ impl SessionLookup {
 #[security(
     name = "sessionToken",
     forbids = false,
-    credential = SessionLookup,
+    credential = AuthAccount,
     scope = Grant,
     description = "An opaque session token issued by `POST /api/v1/auth/login`."
 )]
@@ -100,15 +105,8 @@ impl Scopes for AdminOnly {
 /// administrator. Any other session is refused 403.
 pub type AdminSession = Scoped<SessionToken, AdminOnly>;
 
-/// Whether `lookup` may hold `scopes` under `admins`. A lookup the database
-/// interrupted is let through, so its handler answers 503 or 500 rather than
-/// this refusing a credential it never judged. That is safe only because
-/// every `/admin` handler calls [`SessionLookup::resolve`] first, which
-/// `admin_lookup_failures` in `tests/tour/admin_guard.rs` checks route by route.
-fn authorized(lookup: &SessionLookup, scopes: &[Grant], admins: &impl Fn(&str) -> bool) -> bool {
-    let Ok(caller) = &lookup.0 else {
-        return true;
-    };
+/// Whether `caller` may hold `scopes` under `admins`.
+fn authorized(caller: &AuthAccount, scopes: &[Grant], admins: &impl Fn(&str) -> bool) -> bool {
     scopes.iter().all(|scope| match scope {
         Grant::Admin => admins(&caller.account.usr_id),
     })
@@ -119,39 +117,42 @@ fn authorized(lookup: &SessionLookup, scopes: &[Grant], admins: &impl Fn(&str) -
 pub struct SessionAuthenticator;
 
 impl Authenticator<SessionToken, App> for SessionAuthenticator {
+    type Error = SessionError;
+
     async fn authenticate(
         &self,
-        presented: BearerToken,
+        presented: Presented<BearerToken>,
+        _head: Head<'_>,
         context: &App,
-    ) -> Result<SessionLookup, AuthRejection> {
-        let token = presented.into_inner();
-        let deferred = |what: &str, error: DbErr| {
+    ) -> Result<AuthAccount, SessionError> {
+        let token = presented.require()?.into_inner();
+        let failed = |what: &str, error: DbErr| {
             // `DbFailure::from` logs the error itself at ERROR.
-            tracing::debug!(what, "lookup failed during authentication; deferring");
-            Ok(SessionLookup(Err(DbFailure::from(error))))
+            tracing::debug!(what, "lookup failed during authentication; refusing");
+            Err(SessionError::from(DbFailure::from(error)))
         };
         let session = match context.storage.valid_session(&token).await {
             Ok(Some(session)) => session,
             Ok(None) => {
                 tracing::debug!("bearer token unknown or expired");
-                return Err(AuthRejection::unauthenticated());
+                return Err(AuthRejection::unauthenticated().into());
             }
-            Err(error) => return deferred("session", error),
+            Err(error) => return failed("session", error),
         };
         match context.storage.account_by_usr_id(&session.usr_id).await {
             Ok(Some(account)) => {
                 tracing::trace!(usr_id = %account.usr_id, "bearer token authenticated");
-                Ok(SessionLookup(Ok(AuthAccount {
+                Ok(AuthAccount {
                     account,
                     token,
                     issued_at: session.created_at,
-                })))
+                })
             }
             Ok(None) => {
                 tracing::warn!(usr_id = %session.usr_id, "session refers to a missing account");
-                Err(AuthRejection::unauthenticated())
+                Err(AuthRejection::unauthenticated().into())
             }
-            Err(error) => deferred("account", error),
+            Err(error) => failed("account", error),
         }
     }
 }
@@ -159,10 +160,10 @@ impl Authenticator<SessionToken, App> for SessionAuthenticator {
 impl Authorizer<SessionToken, App, Grant> for SessionAuthenticator {
     async fn authorize(
         &self,
-        credential: &SessionLookup,
+        credential: &AuthAccount,
         scopes: &[Grant],
         context: &App,
-    ) -> Result<(), AuthRejection> {
+    ) -> Result<(), SessionError> {
         // Any authenticated account may act as itself; only `/admin` routes
         // demand a scope.
         let admins = |usr_id: &str| context.settings.moderation.is_admin(usr_id);
@@ -170,17 +171,16 @@ impl Authorizer<SessionToken, App, Grant> for SessionAuthenticator {
             return Ok(());
         }
         tracing::info!(?scopes, "admin route refused: not an administrator");
-        Err(AuthRejection::forbidden())
+        Err(AuthRejection::forbidden().into())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::Internal;
 
-    fn caller(usr_id: &str) -> SessionLookup {
-        SessionLookup(Ok(AuthAccount {
+    fn caller(usr_id: &str) -> AuthAccount {
+        AuthAccount {
             account: account::Model {
                 usr_id: usr_id.to_owned(),
                 username: "u".to_owned(),
@@ -192,7 +192,7 @@ mod tests {
             },
             token: "t".to_owned(),
             issued_at: 0,
-        }))
+        }
     }
 
     #[test]
@@ -202,11 +202,5 @@ mod tests {
         assert!(!authorized(&caller("usr1user"), &[Grant::Admin], &admins));
         assert!(authorized(&caller("usr1user"), &[], &admins));
         assert_eq!(Grant::Admin.name(), "admin");
-    }
-
-    #[test]
-    fn an_interrupted_lookup_is_left_to_its_handler() {
-        let failed = SessionLookup(Err(DbFailure::Internal(Internal::logged("test", &"x"))));
-        assert!(authorized(&failed, &[Grant::Admin], &|_: &str| false));
     }
 }

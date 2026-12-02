@@ -248,6 +248,7 @@ impl SearchParams {
 /// Shares the query budget with search, per client address (see
 /// [`crate::limits`]).
 #[kynos::get("/recipes")]
+#[kynos::public]
 #[tracing::instrument(level = "debug", skip(storage, throttle))]
 pub async fn browse(
     Inject(storage): Inject<Store>,
@@ -270,6 +271,7 @@ pub async fn browse(
 /// Shares the query budget with browse, per client address (see
 /// [`crate::limits`]).
 #[kynos::get("/search")]
+#[kynos::public]
 #[tracing::instrument(level = "debug", skip(storage, throttle))]
 pub async fn search(
     Inject(storage): Inject<Store>,

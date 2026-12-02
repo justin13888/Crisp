@@ -29,7 +29,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kynos::http;
-use kynos::middleware::Observer;
+use kynos::middleware::{Exchange, Observer};
 use kynos::router::operation::Route;
 use prometheus_client::encoding::EncodeLabelSet;
 use prometheus_client::metrics::counter::Counter;
@@ -305,10 +305,15 @@ pub struct RequestMetrics(Metrics);
 impl<C> Observer<C> for RequestMetrics {
     fn on_request(&self, _request: &http::Request, _route: Option<Route<'_>>, _context: &C) {}
 
-    fn on_response(&self, response: &http::Response, route: Option<Route<'_>>, elapsed: Duration) {
-        let operation = route.map_or(UNMATCHED, |route| route.operation_id());
-        self.0
-            .record_request(operation, response.status().as_u16(), elapsed);
+    fn on_response(&self, exchange: &Exchange<'_>, _context: &C) {
+        let operation = exchange
+            .route
+            .map_or(UNMATCHED, |route| route.operation_id());
+        self.0.record_request(
+            operation,
+            exchange.response.status().as_u16(),
+            exchange.elapsed,
+        );
     }
 }
 

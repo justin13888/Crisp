@@ -75,7 +75,7 @@ pub async fn logout(
     auth: Auth<SessionToken>,
     Inject(storage): Inject<Store>,
 ) -> Result<NoContent, LogoutError> {
-    let caller = auth.into_inner().resolve()?;
+    let caller = auth.into_inner();
     storage.delete_session(&caller.token).await?;
     tracing::info!(usr_id = %caller.account.usr_id, "logout");
     Ok(NoContent)
@@ -90,7 +90,7 @@ pub async fn logout_all(
     auth: Auth<SessionToken>,
     Inject(storage): Inject<Store>,
 ) -> Result<NoContent, LogoutAllError> {
-    let caller = auth.into_inner().resolve()?;
+    let caller = auth.into_inner();
     let usr_id = &caller.account.usr_id;
     let ended = storage.delete_sessions_for(usr_id).await?;
     tracing::info!(%usr_id, ended, "logout everywhere");
@@ -105,7 +105,7 @@ pub async fn sessions(
     auth: Auth<SessionToken>,
     Inject(storage): Inject<Store>,
 ) -> Result<Json<SessionList>, SessionsError> {
-    let caller = auth.into_inner().resolve()?;
+    let caller = auth.into_inner();
     let rows = storage.sessions_for(&caller.account.usr_id).await?;
     let current = session_digest(&caller.token);
     let sessions: Vec<SessionInfo> = rows.iter().map(|row| session_info(row, &current)).collect();

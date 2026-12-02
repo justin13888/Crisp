@@ -317,7 +317,7 @@ pub async fn file_suggestion(
     Inject(throttle): Inject<Throttle>,
     Json(request): Json<SuggestionRequest>,
 ) -> Result<Json<SuggestionView>, FileSuggestionError> {
-    let caller = auth.into_inner().resolve()?;
+    let caller = auth.into_inner();
     let suggester = caller.account.usr_id;
     tracing::Span::current().record("usr_id", suggester.as_str());
     throttle.check(Operation::Suggest, &suggester).await?;

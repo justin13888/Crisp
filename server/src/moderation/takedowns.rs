@@ -87,7 +87,7 @@ pub async fn take_down(
     Inject(storage): Inject<Store>,
     Json(request): Json<TakedownRequest>,
 ) -> Result<Json<TakedownView>, TakedownError> {
-    let caller = admin.into_inner().resolve()?;
+    let caller = admin.into_inner();
     if let Some(report_id) = request.report_id
         && storage.report(report_id).await?.is_none()
     {
@@ -127,7 +127,7 @@ pub async fn lift_takedown(
     Inject(storage): Inject<Store>,
     Path(path): Path<DocPath>,
 ) -> Result<NoContent, LiftTakedownError> {
-    let caller = admin.into_inner().resolve()?;
+    let caller = admin.into_inner();
     let outcome = storage
         .lift_takedown(&path.doc_id, &caller.account.usr_id, now_epoch())
         .await?;

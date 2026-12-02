@@ -32,7 +32,7 @@ const BOUND: Duration = Duration::from_secs(10);
 /// Serves the real router under `config` on an ephemeral loopback port,
 /// returning its address and the handle that keeps it serving: dropping the
 /// handle shuts the server down.
-async fn serve(config: Config) -> (SocketAddr, Running) {
+async fn serve(config: Config) -> (SocketAddr, Running<App>) {
     let running = server(config)
         .bind("127.0.0.1:0")
         .prepare()

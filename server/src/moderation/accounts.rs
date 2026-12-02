@@ -63,7 +63,7 @@ pub async fn suspend(
     Path(path): Path<AccountPath>,
     Json(request): Json<SuspendRequest>,
 ) -> Result<Json<SuspensionView>, SuspendError> {
-    let caller = admin.into_inner().resolve()?;
+    let caller = admin.into_inner();
     let suspension = NewSuspension {
         actor: caller.account.usr_id,
         usr_id: path.usr_id.clone(),
@@ -101,7 +101,7 @@ pub async fn unsuspend(
     Inject(storage): Inject<Store>,
     Path(path): Path<AccountPath>,
 ) -> Result<NoContent, UnsuspendError> {
-    let caller = admin.into_inner().resolve()?;
+    let caller = admin.into_inner();
     let lifted = storage
         .unsuspend(&path.usr_id, &caller.account.usr_id, now_epoch())
         .await?;
