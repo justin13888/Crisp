@@ -1,7 +1,6 @@
-//! Every operation demanding the `admin` scope resolves a failed session
-//! lookup before acting on it: the authorizer lets such a lookup through
-//! unjudged, so this is what keeps a non-administrator out when the
-//! database fails mid-authentication.
+//! Every operation demanding the `admin` scope refuses a failed session
+//! lookup at its guard, before its handler acts: this is what keeps a
+//! non-administrator out when the database fails mid-authentication.
 
 use crisp_server::db::{ingredient_suggestion, moderation_action, report, suspension, takedown};
 use crisp_server::error::code;
@@ -30,13 +29,11 @@ fn moderation_state(h: &Harness) -> ModerationState {
     )
 }
 
-/// A session lookup the database interrupted reaches the admin authorizer
-/// unjudged, and it lets the request through so the handler can answer the
-/// failure (`SessionLookup` in `src/auth/bearer.rs`). Every `/admin` route is
-/// safe only because its handler resolves the lookup before anything else:
-/// here a *non-administrator's* token, with every other storage call
-/// healthy, must still be answered 500 on each one, and leave the moderation
-/// state untouched. The `valid_session` pass is the one that proves it for
+/// A session lookup the database interrupted is refused by the session
+/// guard itself (`SessionError` in `src/auth/bearer.rs`), before any `/admin`
+/// handler runs: here a *non-administrator's* token, with every other
+/// storage call healthy, must be answered 500 on each route, with Crisp's
+/// `internal` problem, and leave the moderation state untouched. The `valid_session` pass is the one that proves it for
 /// every route: under the `account_by_usr_id` fault, suspend and unsuspend
 /// could fail on a lookup of their own. The requests come from
 /// [`ADMIN_CALLS`], which is checked against every operation the API

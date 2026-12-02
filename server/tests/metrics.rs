@@ -180,6 +180,12 @@ async fn the_listener_serves_a_scrape_over_a_socket_and_stops_on_shutdown() {
         .await
         .expect("the metrics listener binds");
     let address = listener.local_addr();
+    // The listener's `Debug` names it by the address it bound.
+    let described = format!("{listener:?}");
+    assert!(
+        described.starts_with("MetricsListener") && described.contains(&address.to_string()),
+        "{described}"
+    );
 
     let response = timeout(
         BOUND,

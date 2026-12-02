@@ -190,7 +190,7 @@ pub async fn account_usage(
     Inject(storage): Inject<Store>,
     Inject(settings): Inject<Settings>,
 ) -> Result<Json<AccountUsage>, UsageError> {
-    let caller = auth.into_inner().resolve()?;
+    let caller = auth.into_inner();
     let usr_id = caller.account.usr_id;
     tracing::Span::current().record("usr_id", usr_id.as_str());
     let usage = storage.account_usage(&usr_id).await?;

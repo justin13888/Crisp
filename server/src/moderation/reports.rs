@@ -204,7 +204,7 @@ pub async fn file_report(
     Inject(storage): Inject<Store>,
     Json(request): Json<ReportRequest>,
 ) -> Result<Json<ReportView>, FileReportError> {
-    let caller = auth.into_inner().resolve()?;
+    let caller = auth.into_inner();
     let reporter = caller.account.usr_id;
     tracing::Span::current().record("usr_id", reporter.as_str());
     let detail = checked_detail(request.detail)?;
@@ -248,7 +248,7 @@ pub async fn list_reports(
     Inject(storage): Inject<Store>,
     Query(query): Query<ReportQuery>,
 ) -> Result<Json<ReportList>, ListReportsError> {
-    let caller = admin.into_inner().resolve()?;
+    let caller = admin.into_inner();
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let status = query.status.map(ReportStatus::as_str);
     let rows = storage
@@ -273,7 +273,7 @@ pub async fn resolve_report(
     Path(path): Path<ReportPath>,
     Json(request): Json<ResolveRequest>,
 ) -> Result<Json<ReportView>, ResolveReportError> {
-    let caller = admin.into_inner().resolve()?;
+    let caller = admin.into_inner();
     let resolution = ReportStatus::from(request.resolution).as_str();
     let outcome = storage
         .resolve_report(path.id, resolution, &caller.account.usr_id, now_epoch())

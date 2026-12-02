@@ -36,7 +36,7 @@ pub mod deletion;
 pub mod sessions;
 
 pub use bearer::{
-    AdminOnly, AdminSession, AuthAccount, Grant, SessionAuthenticator, SessionLookup, SessionToken,
+    AdminOnly, AdminSession, AuthAccount, Grant, SessionAuthenticator, SessionError, SessionToken,
 };
 
 /// Decodes a hex string into bytes, mapping failure to a 400.
@@ -186,6 +186,7 @@ pub fn account_keyset(account: &account::Model) -> PublicKeySet {
 ///
 /// Throttled per client address (see [`crate::limits`]).
 #[kynos::post("/auth/register")]
+#[kynos::public]
 #[tracing::instrument(level = "info", skip_all)]
 pub async fn register(
     Inject(storage): Inject<Store>,
@@ -260,6 +261,7 @@ pub async fn register(
 /// re-verify them with `crisp-core`'s `verify_profile`, so the display name
 /// stays self-asserted even when read back from the server.
 #[kynos::get("/accounts/{usr_id}")]
+#[kynos::public]
 #[tracing::instrument(level = "debug", skip(storage))]
 pub async fn account_profile(
     Inject(storage): Inject<Store>,
@@ -282,6 +284,7 @@ pub async fn account_profile(
 /// outstanding challenges any one account can accumulate, and per client
 /// address, which bounds a client that rotates usernames.
 #[kynos::post("/auth/challenge")]
+#[kynos::public]
 #[tracing::instrument(level = "debug", skip_all)]
 pub async fn challenge(
     Inject(storage): Inject<Store>,
@@ -327,6 +330,7 @@ pub async fn challenge(
 ///
 /// Throttled per client address (see [`crate::limits`]).
 #[kynos::post("/auth/login")]
+#[kynos::public]
 #[tracing::instrument(level = "info", skip_all)]
 pub async fn login(
     Inject(storage): Inject<Store>,

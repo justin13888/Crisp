@@ -75,6 +75,7 @@ pub fn revocation_of(row: &revocation::Model) -> Result<Revocation, Internal> {
 /// applies the list. Shares the browse and search request budget, since each
 /// answer is signed afresh.
 #[kynos::get("/revocations")]
+#[kynos::public]
 #[tracing::instrument(level = "debug", skip_all)]
 pub async fn revocations(
     Inject(storage): Inject<Store>,

@@ -93,12 +93,21 @@ pub fn service(exporter: Exporter) -> Result<Service<Exporter>, kynos::Error> {
 }
 
 /// A running metrics listener and the handle that stops it.
-#[derive(Debug)]
 pub struct MetricsListener {
     /// The serving task; dropping it also begins a graceful stop.
-    running: Running,
+    running: Running<Exporter>,
     /// The address actually bound.
     address: SocketAddr,
+}
+
+impl std::fmt::Debug for MetricsListener {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The serving task's context holds a trait-object pool probe, which
+        // has no `Debug`; the bound address identifies the listener.
+        f.debug_struct("MetricsListener")
+            .field("address", &self.address)
+            .finish_non_exhaustive()
+    }
 }
 
 impl MetricsListener {

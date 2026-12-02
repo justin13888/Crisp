@@ -44,7 +44,7 @@ pub async fn delete_account(
     auth: Auth<SessionToken>,
     Inject(storage): Inject<Store>,
 ) -> Result<NoContent, DeleteAccountError> {
-    let caller = auth.into_inner().resolve()?;
+    let caller = auth.into_inner();
     let usr_id = caller.account.usr_id;
     tracing::Span::current().record("usr_id", usr_id.as_str());
     let now = now_epoch();

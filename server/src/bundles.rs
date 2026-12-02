@@ -294,7 +294,7 @@ pub async fn publish(
     exact: Link<get_exact>,
     body: Binary<OctetStream>,
 ) -> Result<Created<Binary<OctetStream>>, PublishError> {
-    let caller = auth.into_inner().resolve()?;
+    let caller = auth.into_inner();
     let usr_id = caller.account.usr_id.clone();
     tracing::Span::current().record("usr_id", usr_id.as_str());
     throttle.check(Operation::Publish, &usr_id).await?;
@@ -384,6 +384,7 @@ pub async fn publish(
 /// Answers 410 `removed`, with the reason category, once an administrator
 /// has taken every remaining revision down.
 #[kynos::get("/bundles/{doc_id}")]
+#[kynos::public]
 #[tracing::instrument(level = "debug", skip(storage))]
 pub async fn get_latest(
     Inject(storage): Inject<Store>,
@@ -406,6 +407,7 @@ pub async fn get_latest(
 /// Answers 410 `removed`, with the reason category, when an administrator
 /// took the revision or its whole document down.
 #[kynos::get("/bundles/{doc_id}/{revision}")]
+#[kynos::public]
 #[tracing::instrument(level = "debug", skip(storage))]
 pub async fn get_exact(
     Inject(storage): Inject<Store>,

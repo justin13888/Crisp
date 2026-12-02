@@ -61,7 +61,7 @@ pub async fn unpublish_revision(
     Inject(storage): Inject<Store>,
     Path(path): Path<RevisionPath>,
 ) -> Result<NoContent, UnpublishError> {
-    let caller = auth.into_inner().resolve()?;
+    let caller = auth.into_inner();
     let usr_id = caller.account.usr_id;
     tracing::Span::current().record("usr_id", usr_id.as_str());
     let outcome = storage
@@ -83,7 +83,7 @@ pub async fn unpublish_document(
     Inject(storage): Inject<Store>,
     Path(path): Path<DocPath>,
 ) -> Result<NoContent, UnpublishError> {
-    let caller = auth.into_inner().resolve()?;
+    let caller = auth.into_inner();
     let usr_id = caller.account.usr_id;
     tracing::Span::current().record("usr_id", usr_id.as_str());
     let outcome = storage.unpublish(&usr_id, &path.doc_id, None).await?;
