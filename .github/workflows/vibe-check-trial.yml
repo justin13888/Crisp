@@ -1,4 +1,4 @@
-# Non-required, side-by-side trial of vibe-check v0.2.0-rc.1 next to ci.yml.
+# Non-required, side-by-side trial of vibe-check v0.2.0-rc.3 next to ci.yml.
 # It changes nothing about how pull requests merge. Tracked by the issue
 # "Replace existing CI with vibe-check"; remove this file if the trial ends.
 name: vibe-check (trial)
@@ -51,4 +51,4 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: just
-      - uses: getkono/vibe-check@decf322ee2615905e007f62b74ebf421f0c61968 # v0.2.0-rc.1
+      - uses: getkono/vibe-check@40403e38b4d810c90c491ac21a7865d6d673ecba # v0.2.0-rc.3
