@@ -37,6 +37,16 @@ jobs:
       # Install rust-toolchain.toml's components up front: parallel checks
       # otherwise race rustup's first-time component install.
       - run: rustup toolchain install
+      # vibe-check passes checks an environment allowlist, so the job-level
+      # CRISP_TEST_DATABASE_URL never reaches cargo. Cargo's user config is
+      # read from the inherited CARGO_HOME, and its [env] reaches the tests.
+      - name: Hand the test database to cargo
+        run: |
+          mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
+          printf '[env]\nCRISP_TEST_DATABASE_URL = "%s"\n' "$CRISP_TEST_DATABASE_URL" \
+            >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
+      # js.install, js.typecheck and js.test expect bun on PATH.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       # repo.freshness.ingredients runs `just ingredients-check`.
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
