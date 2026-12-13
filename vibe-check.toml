@@ -1,0 +1,48 @@
+# vibe-check configuration. Every key is documented by `vibe-check schema`.
+#
+# Side-by-side trial: each choice mirrors what .github/workflows/ci.yml
+# already checks, and nothing more.
+version = 1
+
+[rust]
+fmt = true # cargo fmt --check
+clippy = true # cargo clippy --workspace --all-targets -D warnings
+test = "cargo" # cargo test --workspace (CI does not use nextest)
+features = "default" # CI passes no feature flags
+docs = false # CI does not run rustdoc
+deny = false # no cargo-deny in CI
+advisories = false # no advisory scan in CI
+msrv = false
+semver = false
+powerset = false
+unused-deps = false
+coverage = 0 # the Coverage job reports without a threshold
+
+[js]
+package-manager = "bun"
+check = "biome" # bun x biome format . / bun x biome lint .
+typecheck = "tsc" # bun run typecheck (first half: tsc --noEmit)
+test = "script" # bun test
+
+[[js.scope]]
+path = "client"
+
+[repo]
+commits = "none" # Conventional Commits are a convention here, not a CI gate
+actions = []
+shell = []
+toml = "none"
+typos = false
+deps = "none"
+
+# `just ingredients-check`: fetches the pinned open-data snapshots and fails
+# if spec/ingredients/ is not what they and the rules produce.
+[[repo.freshness]]
+name = "ingredients"
+command = ["just", "ingredients-check"]
+
+[baseline]
+# `biome ci` also enforces biome's assist actions (import/export sorting),
+# which ci.yml's `biome format .` and `biome lint .` do not run; 19 such
+# findings already exist on master. Only new ones block.
+"js.biome@client" = true
