@@ -180,6 +180,40 @@ jobs:
           name: playwright-report
           path: client/playwright-report
 
+  # Builds the images release.yml publishes on a version tag, and publishes
+  # nothing. release.yml itself builds the crisp-mcp binaries on every change.
+  images:
+    name: Image (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [server, web]
+    env:
+      CONTAINER_ENGINE: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: just
+      - name: Check the build context
+        run: just image-context-check
+      - name: Build
+        run: just image-${{ matrix.image }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: matrix.image == 'web'
+      - name: Install client dependencies
+        if: matrix.image == 'web'
+        working-directory: client
+        run: bun install --frozen-lockfile
+      - name: Check the web image
+        if: matrix.image == 'web'
+        run: just image-web-check
+
   client-mutants:
     name: Mutation testing (changed client)
     if: github.event_name == 'pull_request'

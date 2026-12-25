@@ -1,0 +1,194 @@
+name: Release
+
+# The only workflow that publishes anything, and only for a version tag:
+# container images to GHCR, and crisp-mcp binaries to the GitHub release.
+# Pull requests and pushes to master run the same version, binary, and archive
+# jobs, so a tag is not their first run; both publishing jobs are skipped there
+# (ci.yml builds the images).
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+    branches: [master]
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # The server and crisp-mcp report the workspace version, so a tag that names
+  # another one would publish files that contradict their own label.
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the workspace version, and compare a tag with it
+        id: version
+        run: |
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if [ -z "$version" ]; then
+            echo "::error::Cargo.toml has no [workspace.package] version"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME is not v$version, the version in Cargo.toml"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  images:
+    name: Publish image (${{ matrix.image }})
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - image: crisp-server
+            dockerfile: server/Dockerfile
+          - image: crisp-web
+            dockerfile: client/Dockerfile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # v1.2.3 is tagged 1.2.3, 1.2, and latest; a pre-release (v1.2.3-rc.1)
+      # only 1.2.3-rc.1.
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: meta
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/${{ matrix.image }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          pull: true
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  binaries:
+    name: crisp-mcp (${{ matrix.target }})
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    # The Linux binaries are built on the Debian release the images use, so
+    # they need no newer glibc than its 2.36. macOS builds on the runner.
+    container: ${{ matrix.container }}
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+            container: rust:1-slim-bookworm
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            container: rust:1-slim-bookworm
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+            container: ""
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Build
+        run: cargo build --release --locked -p crisp-mcp --target ${{ matrix.target }}
+      # No version in the name, so releases/latest/download/<name> always works.
+      - name: Package
+        run: |
+          mkdir dist
+          cp LICENSE "target/${{ matrix.target }}/release/crisp-mcp" dist/
+          tar -czf "crisp-mcp-${{ matrix.target }}.tar.gz" -C dist crisp-mcp LICENSE
+      # Unpacks what a user downloads and starts it: the binary must answer an
+      # MCP handshake with the version it is released as.
+      - name: Check the archive
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir unpacked
+          tar -xzf "crisp-mcp-${{ matrix.target }}.tar.gz" -C unpacked
+          test -s unpacked/LICENSE
+          request='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"release-check","version":"0"}}}'
+          reply=$(echo "$request" | unpacked/crisp-mcp) || true
+          echo "$reply"
+          grep -F "\"version\":\"$VERSION\"" <<< "$reply" > /dev/null
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crisp-mcp-${{ matrix.target }}
+          path: crisp-mcp-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+
+  archives:
+    name: Archives and checksums
+    needs: binaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: crisp-mcp-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum crisp-mcp-*.tar.gz | tee SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: dist
+          if-no-files-found: error
+
+  release:
+    name: GitHub release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [images, archives]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
+      # A release drafted by hand for the tag, or left by an earlier attempt,
+      # gets the files; otherwise one is created with them.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            prerelease=()
+            case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
+            gh release create "$TAG" dist/* --verify-tag --generate-notes "${prerelease[@]}"
+          fi
