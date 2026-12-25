@@ -1,6 +1,11 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { field, saveAndUnlock, waitForServiceWorker } from "./helpers";
+import {
+  field,
+  getRecord,
+  saveAndUnlock,
+  waitForServiceWorker,
+} from "./helpers";
 
 // The whole dogfooding loop through the real UI and the real engine:
 // create an identity, write a recipe, export the .crisp file, delete it,
@@ -95,6 +100,15 @@ test("author, export, re-import, and cook offline", async ({
   await page.getByRole("button", { name: /Start simmer timer/i }).click();
   const countdown = page.locator(".cook-timers [role=timer]");
   await expect(countdown).toHaveText(/^(15:00|14:\d\d)$/);
+
+  // The countdown shows before the write commits: reload only once it has.
+  const timerId = await page
+    .locator(".cook-timers [data-timer-id]")
+    .getAttribute("data-timer-id");
+  if (timerId === null) throw new Error("the timer has no id");
+  await expect
+    .poll(async () => (await getRecord(page, "timers", timerId))?.state)
+    .toBe("running");
 
   // --- the network goes away mid-recipe: everything keeps working
   await context.setOffline(true);

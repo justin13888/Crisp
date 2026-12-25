@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import type { Alarm, AlarmInfo } from "../lib/alarm";
-import type { Timer } from "../lib/timers";
+import { startTimer, type Timer } from "../lib/timers";
 
 // React DOM decides whether a DOM exists when it is first imported, so the
 // DOM is registered before the dynamic imports below.
@@ -119,6 +119,10 @@ describe("TimersProvider + TimerDock", () => {
     expect(document.querySelector('[aria-live="assertive"]')).not.toBeNull();
   });
 
+  test("loading alone writes nothing back", () => {
+    expect(saved).toEqual([]);
+  });
+
   test("starting a timer primes the alarm and shows a countdown", async () => {
     await act(async () => {
       timersApi().start({
@@ -218,6 +222,50 @@ describe("TimersProvider + TimerDock", () => {
     // A ringing timer forces the dock open.
     await advance(31_000);
     expect(rows()).toEqual(["eggs", "pasta", "sauce"]);
+  });
+
+  test("a timer started while saved ones load is saved with them", async () => {
+    let finishLoading: (timers: Timer[]) => void = () => {};
+    const loading = new Promise<Timer[]>((resolve) => {
+      finishLoading = resolve;
+    });
+    const writes: string[][] = [];
+    const persistence = {
+      load: () => loading,
+      save: async (timers: readonly Timer[]) => {
+        writes.push(timers.map((t) => t.id));
+      },
+    };
+    const mounted = api;
+    const early = createRoot(document.createElement("div"));
+    await act(async () => {
+      early.render(
+        <TimersProvider
+          clock={clock}
+          alarm={fakeAlarm().alarm}
+          persistence={persistence}
+        >
+          <Probe />
+        </TimersProvider>,
+      );
+    });
+    const input = { context: { title: "Stew" }, durationMs: MIN };
+    await act(async () => {
+      timersApi().start({ ...input, id: "early", label: "Early" });
+    });
+    // The saved set is unknown so far: writing now would drop it.
+    expect(writes).toEqual([]);
+
+    const { timer } = startTimer(
+      [],
+      { ...input, id: "stored", label: "Stored" },
+      now,
+    );
+    await act(async () => finishLoading([timer]));
+    expect(writes).toEqual([["stored", "early"]]);
+
+    await act(async () => early.unmount());
+    api = mounted;
   });
 
   test("dismiss removes a timer and stops its alarm", async () => {
