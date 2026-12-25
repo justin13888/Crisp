@@ -58,11 +58,8 @@ fn problem_member<T: serde::Serialize>(body: &T, member: &str) -> Option<String>
 #[tokio::test]
 async fn the_revocation_list_reaches_the_client_signed_by_the_platform() {
     let client = serve().await;
-    let body = client
-        .revocations()
-        .await
-        .expect("revocations")
-        .into_inner();
+    let response = client.revocations().await.expect("revocations");
+    let body = response.into_inner();
     assert!(body.revocations.is_empty());
     let signers: Vec<&str> = body.signatures.iter().map(|s| s.usr_id.as_str()).collect();
     assert_eq!(signers, [platform().user_id()]);
@@ -118,6 +115,16 @@ async fn server_info_from_a_server_without_key_set_signatures_still_decodes() {
     let decoded: types::ServerInfo = serde_json::from_value(older).expect("decodes");
     assert!(decoded.key_set_signatures.is_none());
     assert_eq!(decoded.platform_keys.len(), info.platform_keys.len());
+}
+
+#[tokio::test]
+async fn private_reads_carry_the_session_token() {
+    let mut config = test_config();
+    config.read_access = crisp_server::config::ReadAccess::Accounts;
+    let author = SecretKeySet::from_seed(&[14u8; 32]);
+    let client = signed_in(serve_with(config).await, &author, "reader").await;
+    let page = client.browse(Default::default()).await;
+    page.expect("signed in");
 }
 
 #[tokio::test]

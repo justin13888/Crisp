@@ -293,6 +293,21 @@ export interface LabeledValue {
 }
 
 /**
+ * A login begun at the server's provider.
+ */
+export interface OidcLogin {
+    /**
+     * The provider page to send the browser to.
+     */
+    authorization_url: string;
+    /**
+     * The secret to keep in this browser: the one-time code it comes back
+     * with is good only together with it.
+     */
+    verifier: string;
+}
+
+/**
  * A login challenge to answer with `Signer.signLogin`.
  */
 export interface Challenge {
@@ -1955,6 +1970,15 @@ export interface ServerInfoView {
      * The operator's terms of service, if published.
      */
     terms_url: string | undefined;
+    /**
+     * Whether signing in also needs a login at the server's OpenID Connect
+     * provider, begun with `oidcStart`.
+     */
+    oidc_sign_in: boolean;
+    /**
+     * Whether browsing, searching, and downloading need an account.
+     */
+    reads_need_account: boolean;
 }
 
 /**
@@ -2169,6 +2193,25 @@ export class CrispServer {
      * A server at `baseUrl` (e.g. `https://crisp.example`), signed out.
      */
     constructor(base_url: string);
+    /**
+     * Exchanges a signed challenge and the login `code` and `verifier`
+     * stand for, which it spends, for a session. Rejects with code
+     * `oidc-required` (403) when the login is no longer good, and
+     * `forbidden` (403) when the key belongs to another of the provider's
+     * users.
+     */
+    oidcLogin(nonce: string, signature: Uint8Array | number[], code: string, verifier: string): Promise<Session>;
+    /**
+     * Registers an account from `Signer.signProfile` bytes for the login
+     * `code` and `verifier` stand for; resolves to the account's `usr…` id.
+     * The code stays good for `oidcLogin`.
+     */
+    oidcRegister(signed_profile: Uint8Array | number[], code: string, verifier: string): Promise<string>;
+    /**
+     * Begins a login at the server's provider. The browser comes back to
+     * `returnTo` with `#oidc_code=…` to redeem, or `#oidc_error=…`.
+     */
+    oidcStart(return_to: string): Promise<OidcLogin>;
     /**
      * Publishes an author-signed `.crisp` file; resolves to the endorsed
      * file bytes.
@@ -2509,6 +2552,9 @@ export interface InitOutput {
     readonly crispserver_logout: (a: number) => any;
     readonly crispserver_logoutAll: (a: number) => any;
     readonly crispserver_new: (a: number, b: number) => number;
+    readonly crispserver_oidcLogin: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => any;
+    readonly crispserver_oidcRegister: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => any;
+    readonly crispserver_oidcStart: (a: number, b: number, c: number) => any;
     readonly crispserver_publish: (a: number, b: number, c: number) => any;
     readonly crispserver_register: (a: number, b: number, c: number) => any;
     readonly crispserver_revocations: (a: number) => any;
