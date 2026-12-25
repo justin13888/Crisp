@@ -214,9 +214,8 @@ async fn a_recipe_is_published_and_revised(
 
         let hits = search(agent).await?;
         let expected = (doc_id.to_owned(), title.to_owned());
-        // Earlier revisions are listed too (#145), so this asks only for
-        // the new one.
-        ensure!(hits.contains(&expected), "{hits:?}");
+        // The revision replaces the recipe it revises in the results.
+        ensure!(hits == [expected], "{hits:?}");
 
         let bytes = app.get_latest(doc_id.to_owned()).await;
         let bytes = bytes.map_err(|e| eyre!("downloading: {e}"))?.into_inner();
