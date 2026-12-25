@@ -120,6 +120,7 @@ test.describe("content security policy", () => {
 
   test("loads the engine, unlocks a key, and reaches servers", async ({
     page,
+    baseURL,
   }) => {
     test.setTimeout(90_000);
     // The engine compiles under 'wasm-unsafe-eval' to create the key.
@@ -146,12 +147,16 @@ test.describe("content security policy", () => {
     ).toBeVisible();
     expect(await violations(page)).toEqual([]);
 
-    // The default server on this machine and an https server the cook adds
-    // are both reachable; a plain-http server elsewhere is not.
+    // The page's own origin (the default server), and a server on this
+    // machine or an https server the cook adds, are all reachable; a
+    // plain-http server elsewhere is not.
+    const own = await fakeServer(page, `${baseURL}/api`);
     const local = await fakeServer(page, "http://localhost:8080");
     const remote = await fakeServer(page, "https://crisp.example.test");
     const lan = await fakeServer(page, "http://192.168.0.10:8080");
     await page.goto("/settings");
+    await expect.poll(() => own.length).toBeGreaterThan(0);
+    await connectTo(page, "http://localhost:8080");
     await expect.poll(() => local.length).toBeGreaterThan(0);
     await connectTo(page, "https://crisp.example.test");
     await expect.poll(() => remote.length).toBeGreaterThan(0);
