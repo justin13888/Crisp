@@ -5,7 +5,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -110,44 +109,43 @@ export function TimersProvider({
   const timers = useSyncExternalStore(engine.subscribe, engine.getTimers);
   const [ready, setReady] = useState(persistence === null);
   const [announcement, setAnnouncement] = useState("");
-  const loaded = useRef(persistence === null);
 
-  // Load saved timers once, merging any started before loading finished.
+  // Load saved timers once, merging any started before loading finished, then
+  // save on every change. Saving follows the engine rather than renders, so
+  // it never clobbers unloaded state or writes the loaded set straight back.
   useEffect(() => {
     if (!persistence) return;
     let cancelled = false;
+    let unsubscribe = () => {};
+    const save = () => {
+      persistence.save(engine.getTimers()).catch((error: unknown) => {
+        log.error("timers.save.failed", { error: String(error) });
+      });
+    };
     persistence
       .load()
       .then((saved) => {
         if (cancelled) return;
         const current = engine.getTimers();
         const ids = new Set(current.map((t) => t.id));
-        // A timer started before loading finished has not been saved: let the
-        // change below save the merged set.
-        if (current.length > 0) loaded.current = true;
         engine.load([...saved.filter((t) => !ids.has(t.id)), ...current]);
         log.info("timers.loaded", { count: saved.length });
+        // A timer started before loading finished has not been saved.
+        if (current.length > 0) save();
       })
       .catch((error: unknown) => {
         log.error("timers.load.failed", { error: String(error) });
       })
       .finally(() => {
         if (cancelled) return;
-        loaded.current = true;
+        unsubscribe = engine.subscribe(save);
         setReady(true);
       });
     return () => {
       cancelled = true;
+      unsubscribe();
     };
   }, [engine, persistence]);
-
-  // Save on every change once loaded (never clobber unloaded state).
-  useEffect(() => {
-    if (!persistence || !loaded.current) return;
-    persistence.save(timers).catch((error: unknown) => {
-      log.error("timers.save.failed", { error: String(error) });
-    });
-  }, [persistence, timers]);
 
   const hasLive = timers.some(
     (timer) => timer.state === "running" || timer.state === "done",

@@ -240,6 +240,14 @@ describe("TimersProvider + TimerDock", () => {
     expect(rows()).toEqual(["eggs", "pasta", "sauce"]);
   });
 
+  test("a change is saved at once, before anything renders", async () => {
+    await act(async () => {
+      timersApi().pause("sauce");
+      expect(saved.at(-1)?.find((t) => t.id === "sauce")?.state).toBe("paused");
+      timersApi().resume("sauce");
+    });
+  });
+
   test("a timer started while saved ones load is saved with them", async () => {
     let finishLoading: (timers: Timer[]) => void = () => {};
     const loading = new Promise<Timer[]>((resolve) => {
