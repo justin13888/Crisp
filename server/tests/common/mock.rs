@@ -14,10 +14,11 @@ use crisp_server::storage::{
     BundleInsertError, InsertError, PurgeCounts, SearchQuery, Storage, Unpublish, session_digest,
     unpublish_outcome,
 };
-use sea_orm::ActiveValue;
 use sea_orm::DbErr;
 
 use super::now;
+use super::oidc::{OidcTables, cascade};
+use super::rows::{account_model, session_model, taken};
 
 /// What `usr_id` stores among `bundles`.
 fn usage_of(bundles: &[bundle::Model], usr_id: &str) -> Usage {
@@ -61,6 +62,7 @@ pub struct Inner {
     pub suspensions: Vec<suspension::Model>,
     pub actions: Vec<moderation_action::Model>,
     pub suggestions: Vec<crisp_server::db::ingredient_suggestion::Model>,
+    pub oidc: OidcTables,
     pub(super) next_id: i64,
     faults: HashMap<&'static str, Fault>,
     /// How many times `purge_expired` ran.
@@ -69,18 +71,21 @@ pub struct Inner {
     pub searches: Vec<SearchQuery>,
 }
 
+impl Inner {
+    /// The unexpired session for `token`, unless its account is suspended.
+    pub(super) fn live_session(&self, token: &str) -> Option<session::Model> {
+        let (now, digest) = (now(), session_digest(token));
+        let suspended = |usr_id: &str| self.suspensions.iter().any(|s| s.usr_id == usr_id);
+        (self.sessions.iter())
+            .find(|s| s.token == digest && s.expires_at > now && !suspended(&s.usr_id))
+            .cloned()
+    }
+}
+
 /// An in-memory [`Storage`] implementation for tests.
 #[derive(Default)]
 pub struct MockStorage {
     pub inner: Mutex<Inner>,
-}
-
-/// Extracts the value of a `Set` active-model field.
-fn taken<T>(value: ActiveValue<T>) -> T
-where
-    T: Into<sea_orm::Value> + sea_orm::sea_query::ValueType + std::fmt::Debug,
-{
-    value.unwrap()
 }
 
 impl MockStorage {
@@ -110,7 +115,7 @@ impl MockStorage {
     }
 
     /// Fails with the injected insert fault for `op`, if any.
-    fn check_insert(&self, op: &'static str) -> Result<(), InsertError> {
+    pub(super) fn check_insert(&self, op: &'static str) -> Result<(), InsertError> {
         match self.fault(op) {
             Some(Fault::Db) => Err(InsertError::Db(DbErr::Custom(format!(
                 "injected fault in {op}"
@@ -163,15 +168,7 @@ impl MockStorage {
 impl Storage for MockStorage {
     async fn create_account(&self, account: account::ActiveModel) -> Result<(), InsertError> {
         self.check_insert("create_account")?;
-        let model = account::Model {
-            usr_id: taken(account.usr_id),
-            username: taken(account.username),
-            display_name: taken(account.display_name),
-            ed25519_pk: taken(account.ed25519_pk),
-            ml_dsa_65_pk: taken(account.ml_dsa_65_pk),
-            signed_profile: taken(account.signed_profile),
-            created_at: taken(account.created_at),
-        };
+        let model = account_model(account);
         let mut inner = self.inner.lock().unwrap();
         if inner
             .accounts
@@ -233,24 +230,17 @@ impl Storage for MockStorage {
 
     async fn create_session(&self, session: session::ActiveModel) -> Result<(), DbErr> {
         self.check("create_session")?;
-        let model = session::Model {
-            token: session_digest(&taken(session.token)),
-            usr_id: taken(session.usr_id),
-            created_at: taken(session.created_at),
-            expires_at: taken(session.expires_at),
-        };
-        self.inner.lock().unwrap().sessions.push(model);
+        self.inner
+            .lock()
+            .unwrap()
+            .sessions
+            .push(session_model(session));
         Ok(())
     }
 
     async fn valid_session(&self, token: &str) -> Result<Option<session::Model>, DbErr> {
         self.check("valid_session")?;
-        let (now, digest) = (now(), session_digest(token));
-        let inner = self.inner.lock().unwrap();
-        let suspended = |usr_id: &str| inner.suspensions.iter().any(|s| s.usr_id == usr_id);
-        Ok((inner.sessions.iter())
-            .find(|s| s.token == digest && s.expires_at > now && !suspended(&s.usr_id))
-            .cloned())
+        Ok(self.inner.lock().unwrap().live_session(token))
     }
 
     async fn delete_session(&self, token: &str) -> Result<(), DbErr> {
@@ -290,6 +280,7 @@ impl Storage for MockStorage {
         let (sessions, challenges) = (inner.sessions.len(), inner.challenges.len());
         inner.sessions.retain(|s| s.expires_at > now);
         inner.challenges.retain(|c| c.expires_at > now);
+        inner.oidc.purge(now);
         Ok(PurgeCounts {
             sessions: (sessions - inner.sessions.len()) as u64,
             challenges: (challenges - inner.challenges.len()) as u64,
@@ -397,6 +388,7 @@ impl Storage for MockStorage {
         }
         let removed = usage_of(&inner.bundles, usr_id);
         inner.accounts.retain(|a| a.usr_id != usr_id);
+        cascade(&mut inner);
         inner.sessions.retain(|s| s.usr_id != usr_id);
         inner.challenges.retain(|c| c.usr_id != usr_id);
         Self::remove_bundles(&mut inner, |b| b.published_by == usr_id);
