@@ -19,6 +19,7 @@ import { LITERAL_VALUES, Trans, useTranslation } from "../i18n";
 import {
   type CrispServer,
   errorMessage,
+  isCrispFailure,
   type RemoteRecipe,
 } from "../lib/crisp";
 import { addFile } from "../lib/library";
@@ -149,7 +150,9 @@ export function Browse() {
   const [saves, setSaves] = useState<Record<string, SaveState>>({});
   const request = useRef(0);
   const online = server.status === "online";
-  const { client } = server;
+  const { client, sessionEnded } = server;
+  const needsAccount = server.info?.reads_need_account ?? false;
+  const signedOut = needsAccount && server.username === null;
 
   useEffect(() => {
     void getStore()
@@ -188,18 +191,25 @@ export function Browse() {
       } catch (cause: unknown) {
         if (id !== request.current) return;
         log.warn("page.failed", { error: errorMessage(cause) });
+        if (needsAccount && isCrispFailure(cause) && cause.status === 401) {
+          // The session is over, so the cook is asked to sign in again.
+          setResults([]);
+          setMore(false);
+          await sessionEnded();
+          return;
+        }
         setError(errorMessage(cause));
       } finally {
         api?.free();
         if (id === request.current) setLoading(false);
       }
     },
-    [client],
+    [client, needsAccount, sessionEnded],
   );
 
   useEffect(() => {
-    if (online) void fetchPage(filters, 0);
-  }, [online, filters, fetchPage]);
+    if (online && !signedOut) void fetchPage(filters, 0);
+  }, [online, signedOut, filters, fetchPage]);
 
   const save = async (recipe: RemoteRecipe) => {
     setSaves((s) => ({ ...s, [recipe.doc_id]: { kind: "saving" } }));
@@ -257,6 +267,30 @@ export function Browse() {
             </div>
           </section>
         )}
+      </div>
+    );
+  }
+
+  if (signedOut) {
+    return (
+      <div className="browse">
+        <h1>{t("title")}</h1>
+        <section className="card browse-offline" data-testid="browse-sign-in">
+          <h2>{t("signIn.title")}</h2>
+          <p>
+            <Trans
+              t={t}
+              i18nKey="signIn.body"
+              {...LITERAL_VALUES}
+              values={{ url: server.url }}
+              components={{ strong: <strong /> }}
+            />
+          </p>
+          <p className="muted">{t("offline.local")}</p>
+          <Link to="/settings" className="button">
+            {t("signIn.action")}
+          </Link>
+        </section>
       </div>
     );
   }

@@ -13,12 +13,15 @@ const log = createLogger("settings.account");
 /**
  * Deleting the signed-in account on the server. Confirming signs in again
  * with the key file, because the server accepts only a recent sign-in, so
- * the identity must be unlocked first. The local library stays.
+ * the identity must be unlocked first. Behind a server's OpenID Connect
+ * provider the session at hand is used, and a refusal says to sign in again.
+ * The local library stays.
  */
 export function AccountDeletion({ username }: { username: string }) {
   const { t } = useTranslation("settings");
   const server = useServer();
   const identity = useIdentity();
+  const oidc = server.info?.oidc_sign_in ?? false;
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -30,7 +33,7 @@ export function AccountDeletion({ username }: { username: string }) {
       await server.deleteAccount();
     } catch (cause: unknown) {
       log.warn("delete.failed", { error: errorMessage(cause) });
-      setError(deleteAccountFailureMessage(cause));
+      setError(deleteAccountFailureMessage(cause, oidc));
       setBusy(false);
     }
   };
@@ -61,7 +64,7 @@ export function AccountDeletion({ username }: { username: string }) {
           components={{ strong: <strong /> }}
         />
       </p>
-      {identity.status === "unlocked" ? (
+      {oidc || identity.status === "unlocked" ? (
         <div className="cluster">
           <button
             type="button"
@@ -70,7 +73,7 @@ export function AccountDeletion({ username }: { username: string }) {
             disabled={busy}
           >
             {busy && <Spinner label={t("account.deleting")} />}
-            {t("account.confirm")}
+            {t(oidc ? "account.confirmDelete" : "account.confirm")}
           </button>
           <button
             type="button"

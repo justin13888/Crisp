@@ -11,6 +11,10 @@ export const browse = {
     "Votre propre bibliothèque fonctionne entièrement hors ligne.",
   "offline.retry": "Réessayer",
   "offline.settings": "Réglages du serveur",
+  "signIn.title": "Connectez-vous pour parcourir",
+  "signIn.body":
+    "<strong>{{url}}</strong> ne montre ses recettes qu’aux personnes qui y ont un compte.",
+  "signIn.action": "Se connecter",
   "search.label": "Rechercher des recettes publiées",
   "search.submit": "Rechercher",
   "filters.title": "Filtres",

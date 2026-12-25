@@ -124,6 +124,7 @@ export const settings = {
     "Supprimer <strong>{{username}}</strong> de {{url}} ? Toutes les recettes qu’il y a publiées sont retirées et le nom d’utilisateur redevient libre. Votre bibliothèque sur cet appareil, et les copies que d’autres ont déjà enregistrées, restent.",
   "account.deleting": "Suppression du compte",
   "account.confirm": "Se reconnecter et supprimer",
+  "account.confirmDelete": "Supprimer définitivement",
   "account.cancel": "Annuler",
   "account.unlockPrompt":
     "Déverrouillez votre identité : supprimer le compte vous reconnecte avec votre fichier de clé.",
@@ -133,6 +134,8 @@ export const settings = {
     "Impossible de supprimer le compte ({{error}}). Il existe toujours.",
   "account.reauthenticate":
     "le serveur demande une connexion plus récente. Réessayez ; cet appareil se reconnecte à chaque fois.",
+  "account.reauthenticateOidc":
+    "le serveur demande une connexion plus récente. Déconnectez-vous, reconnectez-vous, puis supprimez le compte",
   "server.needIdentity":
     "Créez une identité ci-dessus pour vous connecter et publier des recettes.",
   "server.unlockPrompt":
@@ -141,6 +144,19 @@ export const settings = {
   "server.username": "Nom d’utilisateur",
   "server.signingIn": "Connexion",
   "server.signIn": "Se connecter",
+  "server.oidc.hint":
+    "Ce serveur vous demande aussi de vous connecter sur sa propre page de connexion. Vous reviendrez ici déverrouiller votre identité pour terminer.",
+  "server.oidc.unlockToFinish":
+    "Presque fini : déverrouillez votre identité pour terminer la connexion.",
+  "server.oidc.denied":
+    "La page de connexion a refusé la connexion. Réessayez.",
+  "server.oidc.unavailable":
+    "Le serveur ne peut pas joindre sa page de connexion pour le moment. Réessayez plus tard.",
+  "server.oidc.failed":
+    "La connexion sur la page de connexion n’a pas pu être confirmée. Réessayez.",
+  "server.oidc.expired": "Cette connexion a expiré. Connectez-vous à nouveau.",
+  "server.oidc.otherUser":
+    "Cette identité est déjà liée au compte d’une autre personne sur ce serveur.",
   "server.terms":
     "Se connecter pour la première fois crée un compte sur ce serveur, soumis à ses <terms>conditions d’utilisation</terms>.",
   "usage.failed":

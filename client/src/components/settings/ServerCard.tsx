@@ -1,8 +1,12 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Trans, useTranslation } from "../../i18n";
 import { errorMessage } from "../../lib/crisp";
 import { useIdentity } from "../../lib/identity";
 import { createLogger } from "../../lib/log";
+import {
+  returnFailureMessage,
+  signInFailureMessage,
+} from "../../lib/oidcSignIn";
 import { type ServerStatus, useServer } from "../../lib/servers";
 import { Spinner } from "../library/ui";
 import { AccountDeletion } from "./AccountDeletion";
@@ -37,14 +41,39 @@ export function StatusPill({ status }: { status: ServerStatus }) {
   );
 }
 
-/** Signs in to the server with the unlocked identity. */
-function SignIn() {
+/**
+ * Signs in to the server with the unlocked identity. Back from the server's
+ * provider, the sign-in finishes by itself as soon as the key is unlocked.
+ */
+export function SignIn() {
   const { t } = useTranslation("settings");
   const identity = useIdentity();
   const server = useServer();
   const [username, setUsername] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { returned, finishSignIn } = server;
+  const [error, setError] = useState<string | null>(
+    returned?.error ? returnFailureMessage(returned.error) : null,
+  );
+  const ready = Boolean(returned?.code);
+  const unlocked = identity.status === "unlocked";
+
+  const attempt = useCallback(async (signIn: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await signIn();
+    } catch (cause: unknown) {
+      log.warn("signin.failed", { error: errorMessage(cause) });
+      setError(signInFailureMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (ready && unlocked) void attempt(finishSignIn);
+  }, [ready, unlocked, attempt, finishSignIn]);
 
   if (server.username) {
     return (
@@ -60,25 +89,23 @@ function SignIn() {
   if (identity.status === "locked") {
     return (
       <div className="server__unlock">
-        <UnlockForm prompt={t("server.unlockPrompt")} />
+        <UnlockForm
+          prompt={
+            ready ? t("server.oidc.unlockToFinish") : t("server.unlockPrompt")
+          }
+        />
+        {error && (
+          <p className="field-error" role="alert">
+            {error}
+          </p>
+        )}
       </div>
     );
   }
 
   const submit = async () => {
     const name = username.trim();
-    if (!name) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await server.signIn(name);
-      setUsername("");
-    } catch (cause: unknown) {
-      log.warn("signin.failed", { error: errorMessage(cause) });
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(false);
-    }
+    if (name) await attempt(() => server.signIn(name));
   };
 
   return (
@@ -99,6 +126,9 @@ function SignIn() {
           spellCheck={false}
         />
       </label>
+      {server.info?.oidc_sign_in && (
+        <p className="muted">{t("server.oidc.hint")}</p>
+      )}
       <ServerTerms />
       {error && (
         <p className="field-error" role="alert">

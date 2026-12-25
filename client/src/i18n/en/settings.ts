@@ -117,6 +117,7 @@ export const settings = {
     "Delete <strong>{{username}}</strong> from {{url}}? Every recipe it published there is removed and the username becomes free. Your library on this device, and copies others already saved, stay.",
   "account.deleting": "Deleting account",
   "account.confirm": "Sign in again and delete",
+  "account.confirmDelete": "Delete for good",
   "account.cancel": "Cancel",
   "account.unlockPrompt":
     "Unlock your identity: deleting the account signs in again with your key file.",
@@ -125,6 +126,8 @@ export const settings = {
     "Couldn’t delete the account ({{error}}). It is still there.",
   "account.reauthenticate":
     "the server wants a newer sign-in. Try again; this device signs in afresh each time.",
+  "account.reauthenticateOidc":
+    "the server wants a newer sign-in. Sign out, sign in again, then delete the account",
   "server.needIdentity":
     "Create an identity above to sign in and publish recipes.",
   "server.unlockPrompt": "Unlock your identity to sign in to this server.",
@@ -132,6 +135,18 @@ export const settings = {
   "server.username": "Username",
   "server.signingIn": "Signing in",
   "server.signIn": "Sign in",
+  "server.oidc.hint":
+    "This server also asks you to log in on its own sign-in page. You’ll come back here to unlock your identity and finish.",
+  "server.oidc.unlockToFinish":
+    "Almost there: unlock your identity to finish signing in.",
+  "server.oidc.denied": "The sign-in page declined the login. Try again.",
+  "server.oidc.unavailable":
+    "The server can’t reach its sign-in page right now. Try again later.",
+  "server.oidc.failed":
+    "The login at the sign-in page couldn’t be confirmed. Try again.",
+  "server.oidc.expired": "That login has expired. Sign in again.",
+  "server.oidc.otherUser":
+    "This identity is already linked to another person’s login on this server.",
   "server.terms":
     "Signing in for the first time creates an account on this server, under its <terms>terms of service</terms>.",
   "usage.failed": "Couldn’t read your storage on this server ({{error}}).",

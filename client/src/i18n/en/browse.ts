@@ -8,6 +8,10 @@ export const browse = {
   "offline.local": "Your own library works fully offline.",
   "offline.retry": "Try again",
   "offline.settings": "Server settings",
+  "signIn.title": "Sign in to browse",
+  "signIn.body":
+    "<strong>{{url}}</strong> shows its recipes only to people with an account there.",
+  "signIn.action": "Sign in",
   "search.label": "Search published recipes",
   "search.submit": "Search",
   "filters.title": "Filters",
