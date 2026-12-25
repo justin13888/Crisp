@@ -43,6 +43,16 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME is not v$version, the version in Cargo.toml"
             exit 1
           fi
+          # The web app and the manifests name the release too.
+          client=$(jq -r .version client/package.json)
+          if [ "$client" != "$version" ]; then
+            echo "::error file=client/package.json::version $client is not $version"
+            exit 1
+          fi
+          if grep -rnE '^ *newTag:' deploy | grep -vE "newTag: ${version//./\\.}( |$)"; then
+            echo "::error::the newTag above is not $version, the version in Cargo.toml"
+            exit 1
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   images:

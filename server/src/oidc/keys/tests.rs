@@ -68,28 +68,23 @@ fn the_published_rsa_ecdsa_and_ed25519_vectors_verify() {
 }
 
 #[test]
-fn the_allowlist_holds_no_symmetric_or_unsigned_algorithm() {
+fn the_allowlist_is_the_fewest_that_cover_every_provider() {
     let names: Vec<Value> = allowed_algorithms()
         .iter()
         .map(|algorithm| serde_json::to_value(algorithm).unwrap())
         .collect();
-    assert_eq!(
-        names,
-        [
-            "ML-DSA-65",
-            "EdDSA",
-            "ES256",
-            "ES384",
-            "RS256",
-            "RS384",
-            "RS512",
-            "PS256",
-            "PS384",
-            "PS512"
-        ]
-    );
+    assert_eq!(names, ["ML-DSA-65", "EdDSA", "ES256", "RS256", "PS256"]);
     let key = ProviderKey::new_symmetric(b"secret".to_vec());
-    for refused in [Core::HmacSha256, Core::None, Core::EcdsaP521Sha512] {
+    for refused in [
+        Core::HmacSha256,
+        Core::None,
+        Core::EcdsaP384Sha384,
+        Core::EcdsaP521Sha512,
+        Core::RsaSsaPkcs1V15Sha384,
+        Core::RsaSsaPkcs1V15Sha512,
+        Core::RsaSsaPssSha384,
+        Core::RsaSsaPssSha512,
+    ] {
         let refused = SigningAlg::Core(refused);
         assert!(matches!(
             key.verify_signature(&refused, b"m", b"s"),

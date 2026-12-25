@@ -1,30 +1,12 @@
 apiVersion: gateway.networking.k8s.io/v1
-kind: Gateway
-metadata:
-  name: crisp
-spec:
-  gatewayClassName: eg
-  listeners:
-    - name: https
-      protocol: HTTPS
-      port: 443
-      hostname: crisp.example.com
-      tls:
-        mode: Terminate
-        certificateRefs:
-          - name: crisp-tls            # e.g. issued by cert-manager
-      allowedRoutes:
-        namespaces:
-          from: Same
----
-apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
   name: crisp
 spec:
   parentRefs:
-    - name: crisp
-      sectionName: https
+    - name: gateway                    # your Gateway,
+      namespace: gateway-system        # its namespace,
+      sectionName: https               # and its HTTPS listener
   hostnames: [crisp.example.com]
   rules:
     - matches:

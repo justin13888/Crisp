@@ -100,7 +100,7 @@ These apply where `CRISP_OIDC_ISSUER` or `CRISP_READ_ACCESS=accounts` is set
 | Threat | Mitigation |
 | --- | --- |
 | A stolen key file, or a stolen provider password, signs in | A session needs both: the provider's login and the key's signature over a fresh challenge. The key-only routes are refused 403 `oidc_required`. |
-| A forged or substituted ID token | Signature, `iss`, `aud`, `azp`, `exp`, `iat`, and `nonce` are checked. Algorithms are an allowlist (EdDSA with Ed25519, ECDSA, RSA, ML-DSA-65); `none` and every HMAC are refused, and a key verifies only its own algorithm. |
+| A forged or substituted ID token | Signature, `iss`, `aud`, `azp`, `exp`, `iat`, and `nonce` are checked. Algorithms are an allowlist (Ed25519, ES256, PS256, RS256, ML-DSA-65); `none` and every HMAC are refused, and a key verifies only its own algorithm. |
 | A stolen authorization code | The server is a confidential client and uses PKCE (S256); the login's `state` is consumed before the code is sent, so a callback works once. |
 | Login cross-site request forgery: a victim finishes the attacker's login | The one-time code the web app receives is good only with a verifier the server gave to the browser that began that login, and only together with the key's signature. |
 | The one-time code leaks | It is in the URL fragment, which is sent to no server, is removed from the address bar on arrival, works once, and expires in five minutes. The provider's own tokens never leave the server. |

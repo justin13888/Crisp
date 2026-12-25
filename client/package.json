@@ -1,6 +1,6 @@
 {
   "name": "crisp-client",
-  "version": "0.1.0",
+  "version": "0.1.0-rc.1",
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",

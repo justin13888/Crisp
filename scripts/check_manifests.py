@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Renders and validates the Kubernetes manifests in ``deploy/``.
 
-Every supported combination of components, the example overlay, and any
+Every supported combination of components, the example overlays, and any
 overlay named on the command line is rendered with Kustomize, validated
 against the Kubernetes and CRD schemas with kubeconform, and held to the rules
 in ``violations`` that no schema states. All tools run in containers, so only
@@ -47,10 +47,10 @@ CRD_SCHEMAS = (
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-EXAMPLE = "overlays/example"
+EXAMPLES = ("overlays/example", "overlays/example-gateway")
 
 DATABASES = ((), ("cloudnative-pg",))
-WAYS_IN = ((), ("ingress-traefik",), ("gateway-api",))
+WAYS_IN = ((), ("ingress-traefik",), ("gateway-api",), ("gateway-api", "gateway"))
 MONITORING = ((), ("pod-monitor",))
 
 # A resource as Kustomize renders it.
@@ -274,7 +274,7 @@ def main(overlays: Sequence[str]) -> int:
         Path(scratch).chmod(0o755)
         tools = Tools(engine, deploy)
         directories = [write_combination(deploy, components) for components in combinations()]
-        for directory in [*directories, EXAMPLE, *named]:
+        for directory in [*directories, *EXAMPLES, *named]:
             try:
                 manifests = tools.render(directory)
                 tools.validate(manifests)

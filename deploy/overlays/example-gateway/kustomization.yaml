@@ -1,0 +1,57 @@
+# A private server on one hostname, through a Gateway the cluster already has
+# and with a PostgreSQL of your own (CRISP_DATABASE_URL in the Secret). Copy
+# this directory, change the marked values, and apply it (docs/deployment.md,
+# "A private server, step by step").
+#
+# To keep it in a repository of your own, name each path below by release:
+#   https://github.com/justin13888/Crisp//deploy/base?ref=v0.1.0-rc.1
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+components:
+  - ../../components/gateway-api
+  # Without a Gateway to attach to:
+  # - ../../components/gateway
+  # For PostgreSQL run by CloudNativePG, with patches for its bucket:
+  # - ../../components/cloudnative-pg
+  # With the Prometheus Operator:
+  # - ../../components/pod-monitor
+
+# The release to run.
+images:
+  - name: ghcr.io/justin13888/crisp-server
+    newTag: 0.1.0-rc.1                              # change
+  - name: ghcr.io/justin13888/crisp-web
+    newTag: 0.1.0-rc.1                              # change
+
+configMapGenerator:
+  - name: crisp-server
+    namespace: crisp
+    behavior: merge
+    literals:
+      - CRISP_OIDC_ISSUER=https://id.example.com    # change: as its discovery document spells it
+      - CRISP_OIDC_CLIENT_ID=crisp                  # change
+      - CRISP_OIDC_REDIRECT_URL=https://crisp.example.com/api/v1/auth/oidc/callback   # change the host
+      - CRISP_ALLOWED_ORIGINS=https://crisp.example.com                               # change the host
+      - CRISP_TRUSTED_PROXIES=10.244.0.0/16         # change: your cluster's pod CIDR
+      # Who may suspend accounts. Add your own user id once you have an account:
+      # - CRISP_ADMIN_USR_IDS=usr1...
+
+patches:
+  - target: { kind: HTTPRoute, name: crisp }
+    patch: |
+      - op: replace
+        path: /spec/hostnames/0
+        value: crisp.example.com                    # change
+      - op: replace
+        path: /spec/parentRefs/0
+        value:
+          name: gateway                             # change: your Gateway
+          namespace: gateway-system                 # change: its namespace
+          sectionName: https                        # change: its HTTPS listener
+  - target: { kind: NetworkPolicy, name: crisp-ingress }
+    patch: |
+      - op: replace
+        path: /spec/ingress/0/from/0/namespaceSelector/matchLabels/kubernetes.io~1metadata.name
+        value: envoy-gateway-system                 # change: where its data plane runs
