@@ -21,6 +21,8 @@
 //! - [`platform`] — the server's endorsement signing key.
 //! - [`error`] — the API error kinds and their RFC 9457 projection.
 //! - [`auth`] — crypto-bound account registration, challenge, and login.
+//! - [`oidc`] — sign-in through an OpenID Connect provider, and its
+//!   back-channel logout.
 //! - [`bundles`] — bundle publication, endorsement, and retrieval.
 //! - [`quota`] — per-account storage quotas, the server cap, and usage.
 //! - [`moderation`] — reports, takedowns, suspension, and their audit trail.
@@ -44,6 +46,7 @@ pub mod ingredients;
 pub mod limits;
 pub mod metrics;
 pub mod moderation;
+pub mod oidc;
 pub mod platform;
 pub mod purge;
 pub mod quota;

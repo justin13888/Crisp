@@ -33,8 +33,18 @@ kynos = { git = "https://github.com/getkono/kynos", rev = "4e9c74921f0ff17dd18f4
     "server",
     "http1",
     "json",
+    "form",
     "trace",
 ] }
+
+# Private access — OpenID Connect sign-in (`oidc`). The library's own HTTP
+# client is left out (`default-features = false`): `reqwest`, already in the
+# tree for `crisp-mcp`, is wrapped in a mockable transport instead. `ml-dsa`
+# verifies ML-DSA-65 provider keys (RFC 9964), which the library lacks.
+openidconnect = { version = "4.1.0", default-features = false }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+ml-dsa = { version = "0.1.2", default-features = false }
+base64 = "0.22.1"
 
 # Storage — PostgreSQL via the SeaORM async ORM and its migration runner.
 sea-orm = { version = "2.0.4", features = [
@@ -71,6 +81,10 @@ kynos = { git = "https://github.com/getkono/kynos", rev = "4e9c74921f0ff17dd18f4
     "server",
     "http1",
     "json",
+    "form",
     "trace",
     "test-util",
 ] }
+# The mock OIDC provider's signing keys (`tests/common/provider.rs`).
+ed25519-dalek = "3.0.0"
+ml-dsa = "0.1.2"

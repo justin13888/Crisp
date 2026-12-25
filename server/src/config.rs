@@ -12,6 +12,7 @@ use eyre::eyre;
 use crate::limits::RateLimits;
 use crate::quota::Quota;
 
+mod access;
 mod database;
 mod http;
 mod moderation;
@@ -20,6 +21,7 @@ mod parse;
 mod platform;
 mod quota;
 
+pub use access::{DEFAULT_OIDC_SESSION_TTL_SECS, OidcOptions, ReadAccess};
 pub use database::{
     DEFAULT_DB_ACQUIRE_TIMEOUT_SECS, DEFAULT_DB_MAX_CONNECTIONS,
     DEFAULT_DB_MIGRATION_LOCK_TIMEOUT_SECS, DEFAULT_DB_STATEMENT_TIMEOUT_SECS, DatabaseOptions,
@@ -87,6 +89,10 @@ pub struct Config {
     /// The metrics listener and log format (`CRISP_METRICS_BIND_ADDR`,
     /// `CRISP_LOG_FORMAT`).
     pub observability: ObservabilityOptions,
+    /// The OpenID Connect provider sign-in goes through (`CRISP_OIDC_*`).
+    pub oidc: Option<OidcOptions>,
+    /// Who may read published recipes (`CRISP_READ_ACCESS`).
+    pub read_access: ReadAccess,
 }
 
 impl Config {
@@ -206,6 +212,8 @@ impl Config {
             quota,
             moderation: moderation::moderation(&set)?,
             observability,
+            oidc: access::oidc(&set)?,
+            read_access: access::read_access(&set)?,
         })
     }
 }

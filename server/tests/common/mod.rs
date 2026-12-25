@@ -71,6 +71,8 @@ pub fn test_config() -> Config {
         quota: Quota::default(),
         moderation: ModerationOptions::default(),
         observability: Default::default(),
+        oidc: None,
+        read_access: Default::default(),
     }
 }
 
