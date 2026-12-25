@@ -30,6 +30,8 @@ configMapGenerator:
       - CRISP_OIDC_REDIRECT_URL=https://crisp.example.com/api/v1/auth/oidc/callback   # change the host
       - CRISP_ALLOWED_ORIGINS=https://crisp.example.com                               # change the host
       - CRISP_TRUSTED_PROXIES=10.244.0.0/16         # change: your cluster's pod CIDR
+      # Who may suspend accounts. Add your own user id once you have an account:
+      # - CRISP_ADMIN_USR_IDS=usr1...
 
 patches:
   - target: { kind: Ingress, name: crisp }

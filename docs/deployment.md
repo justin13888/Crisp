@@ -310,7 +310,7 @@ What to expect:
   it, when the account is suspended, or when its owner has not signed in
   through the provider for 30 days (`CRISP_DEVICE_APPROVAL_TTL_SECS`). To stop
   the agents of a user you removed from the provider sooner, suspend the
-  account.
+  account ([how](#removing-someone)), which needs an administrator.
 
 ## A private server, step by step
 
@@ -405,14 +405,65 @@ OpenID Connect provider works; only step 2 is Zitadel's. The examples use
    this server, which sends you through Zitadel. Then sign out at Zitadel: the
    web app's session must end at once. If it does not, check step 2.3.
 
-7. **Connect your agent.** Install [`crisp-mcp`](mcp.md#install) with
+7. **Make yourself the administrator.** Only an administrator can suspend an
+   account, and none exists until you name one. Copy your user id (`usr1...`)
+   from *Settings → Identity*, set it in the overlay's `configMapGenerator`,
+   and apply again, which rolls the server:
+
+   ```yaml
+   - CRISP_ADMIN_USR_IDS=usr1...      # comma-separated for more than one
+   ```
+
+   ```bash
+   kubectl apply -k deploy/overlays/mine
+   kubectl -n crisp rollout status deployment/crisp-server
+   ```
+
+8. **Connect your agent.** Install [`crisp-mcp`](mcp.md#install) with
    `CRISP_SERVER_URL=https://crisp.example.com` and approve its code under
    *Settings → Devices* ([how](mcp.md#servers-that-sign-in-through-a-provider)).
 
-To remove someone, deactivate them in Zitadel. Whether that also sends a
-back-channel logout is up to Zitadel, so do not count on it: without one, their
-web session ends within 24 hours and their agents within 30 days of their last
-sign-in. Suspend the account in Crisp to end both at once.
+### Removing someone
+
+Deactivate them in Zitadel first, so they cannot sign in or register again.
+Whether that also sends a back-channel logout is up to Zitadel, so do not count
+on it: without one, their web session ends within 24 hours and their agents
+within 30 days of their last sign-in.
+
+To end both at once, suspend their account as well
+([policy](public-server-policy.md#44-suspension)). The web app has no page for
+this: an administrator (step 7) calls the server directly.
+
+1. Find the account's `usr_id`. Someone who linked several keys has one account
+   for each, and each needs suspending. With CloudNativePG:
+
+   ```bash
+   kubectl -n crisp exec svc/crisp-db-rw -c postgres -- psql crisp -c \
+     'SELECT a.username, a.usr_id, i.sub FROM accounts a LEFT JOIN oidc_identities i USING (usr_id) ORDER BY i.sub'
+   ```
+
+   `sub` is the user's ID in Zitadel.
+
+2. Take the session token of your own signed-in web app: in the browser's
+   developer tools, open the network panel, browse recipes, and copy what
+   follows `Bearer ` in the `Authorization` header of a request to `/api/v1/`.
+   An agent's token does not work: a device is never an administrator.
+
+3. Suspend the account. `reason` is `copyright`, `illegal`, `spam`,
+   `harassment`, or `other`:
+
+   ```bash
+   read -rs token
+   curl -fsS https://crisp.example.com/api/v1/admin/accounts/usr1.../suspend \
+     -H @<(printf 'Authorization: Bearer %s\n' "$token") \
+     --json '{"reason": "other"}'
+   unset token
+   ```
+
+   The answer counts the sessions it ended. A `403` means that your account is
+   not in `CRISP_ADMIN_USR_IDS`. Their published recipes stay; add
+   `"take_down_all": true` to take those down too. `/unsuspend` in place of
+   `/suspend`, with no body, reverses the suspension, but not the takedowns.
 
 ## First deployment
 
