@@ -30,8 +30,8 @@ as-is; a Crisp server can endorse and index them, but nothing needs one.
 | [`tools/smoke/`](tools/smoke/) | `crisp-smoke` — drives the whole running stack as its users would (`just smoke`) | Rust |
 | [`deploy/`](deploy/) | Kubernetes manifests for the server, the web app, PostgreSQL, and the ingress ([docs/deployment.md](docs/deployment.md)) | Kustomize |
 
-`core`, `server`, `wasm`, and `mcp` form a Cargo workspace; `client` is toolchained
-with Bun. The server's OpenAPI document is generated from its routes and the
+`core`, `server`, `wasm`, `mcp`, and the crates in `tools/` form a Cargo
+workspace; `client` is toolchained with Bun. The server's OpenAPI document is generated from its routes and the
 client is generated from that document, so the two cannot drift.
 
 ## Prerequisites
