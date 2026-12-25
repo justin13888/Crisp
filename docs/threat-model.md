@@ -34,6 +34,7 @@ PostgreSQL is reachable only from the cluster.
 | Account sessions | A bearer token publishes, unpublishes, and deletes as its account. |
 | OpenID Connect client secret (`CRISP_OIDC_CLIENT_SECRET`) | Lets its holder redeem this server's authorization codes at the provider, though not without the PKCE verifier only the server has. |
 | Identity keys | A cook's seed signs their recipes and logins. It never reaches the server; the client stores it wrapped in a key file (spec §8.6). |
+| Agent device keys | With the identity key, one signs an agent in to a private server. It stays on the agent's machine in a file only its user can read. |
 | Stored bundles and the index | What the server is for; also what quotas bound and backups protect. |
 | Reputation of endorsements | An endorsement says "published here at `signed_at`". Endorsing abusive content, or endorsing as someone else, spends that reputation. |
 | Availability | Verification and signing are CPU-heavy; the database is shared by every request. |
@@ -85,7 +86,7 @@ defence there.
 | A suspended account keeps working | Suspension deletes its sessions and challenges in the same transaction; login refuses it after the signature verifies. |
 
 Residual: a token is valid for `CRISP_SESSION_TTL_SECS` (30 days by default;
-24 hours through a provider, below)
+24 hours through a provider and 1 hour for an approved device, below)
 and is held in the browser's storage, so script running in the client's
 origin can read it. The client's Content-Security-Policy admits script only
 from that origin, which narrows this to a compromise of the files the origin
@@ -116,6 +117,28 @@ account without that account's key. Usernames are not hidden: the sign-in
 routes stay open, and registering a taken one is refused by name to anyone
 the provider admits. The logout endpoint has no rate budget, so that no
 logout is dropped; its cost is one signature check.
+
+### Agent devices
+
+An agent such as `crisp-mcp` has no browser, so on a server with a provider
+its owner approves its machine once
+([how](mcp.md#servers-that-sign-in-through-a-provider)).
+
+| Threat | Mitigation |
+| --- | --- |
+| A stolen key file signs an agent in | A sign-in needs the identity key's signature and that of a device key the owner approved, both over a fresh challenge. An unknown device is given a code and no session. |
+| A signature is relayed or reused | Both keys sign the server's `usr…` id, the single-use nonce, and the device key's fingerprint, under a domain of their own. Neither signature works for another server, another device, or a web sign-in. |
+| A code is guessed or phished | A code is known only to the account whose identity key asked for it, so it approves nothing in anyone else's account. It lives 15 minutes, works once, and looking codes up is limited per account (`CRISP_LIMIT_DEVICE_APPROVE`). |
+| A thief of the key file gets the owner to approve their device | The web app shows the device's name and key fingerprint before approving, and the approval names that fingerprint. The name is the device's own claim, limited to 64 characters that cannot hide or reorder text; the fingerprint is what to compare. New codes are limited per account (`CRISP_LIMIT_DEVICE_CODE`). |
+| An agent approves another device, or takes the account over | Only a session opened through the provider lists, approves, or removes devices. A device's session never has administrator rights and cannot delete the account. |
+| A lost or stolen machine | Its owner removes it under Settings, which ends its sessions in the same transaction; a sign-in racing the removal leaves none. Suspending the account stops all its devices at once. |
+| A user the provider removed keeps an agent | An approval counts for 30 days after the owner's last sign-in through the provider (`CRISP_DEVICE_APPROVAL_TTL_SECS`), checked on every request. Suspending the account is immediate. |
+
+Residual: a back-channel logout leaves approved devices alone by design, so a
+user removed at the provider keeps an agent until the approval lapses or an
+administrator suspends the account. Whoever copies both key files from a
+machine is that device until it is removed: the device key is a file, not a
+hardware key.
 
 ### Publication and endorsement
 

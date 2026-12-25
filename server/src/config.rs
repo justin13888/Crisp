@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use eyre::eyre;
 
-use crate::limits::RateLimits;
 use crate::quota::Quota;
 
 mod access;
@@ -21,7 +20,10 @@ mod parse;
 mod platform;
 mod quota;
 
-pub use access::{DEFAULT_OIDC_SESSION_TTL_SECS, OidcOptions, ReadAccess};
+pub use access::{
+    DEFAULT_DEVICE_APPROVAL_TTL_SECS, DEFAULT_DEVICE_SESSION_TTL_SECS,
+    DEFAULT_OIDC_SESSION_TTL_SECS, OidcOptions, ReadAccess,
+};
 pub use database::{
     DEFAULT_DB_ACQUIRE_TIMEOUT_SECS, DEFAULT_DB_MAX_CONNECTIONS,
     DEFAULT_DB_MIGRATION_LOCK_TIMEOUT_SECS, DEFAULT_DB_STATEMENT_TIMEOUT_SECS, DatabaseOptions,
@@ -34,7 +36,7 @@ pub use moderation::ModerationOptions;
 pub use observability::{DEFAULT_METRICS_BIND_ADDR, LogFormat, METRICS_OFF, ObservabilityOptions};
 pub use platform::RetiredKey;
 
-use parse::{parse_allowed_origins, parse_budget, parse_positive};
+use parse::{parse_allowed_origins, parse_positive};
 
 /// The default maximum accepted `.crisp` upload size (16 MiB), matching the
 /// spec §12 bundle ceiling.
@@ -180,17 +182,6 @@ impl Config {
                 DEFAULT_DB_MIGRATION_LOCK_TIMEOUT_SECS,
             )?,
         };
-        let defaults = RateLimits::default();
-        let limit = |key: &str, default| parse_budget(key, set(key), default);
-        let limits = RateLimits {
-            register: limit("CRISP_LIMIT_REGISTER", defaults.register)?,
-            challenge: limit("CRISP_LIMIT_CHALLENGE", defaults.challenge)?,
-            challenge_peer: limit("CRISP_LIMIT_CHALLENGE_PEER", defaults.challenge_peer)?,
-            login: limit("CRISP_LIMIT_LOGIN", defaults.login)?,
-            publish: limit("CRISP_LIMIT_PUBLISH", defaults.publish)?,
-            suggest: limit("CRISP_LIMIT_SUGGEST", defaults.suggest)?,
-            query: limit("CRISP_LIMIT_QUERY", defaults.query)?,
-        };
 
         Ok(Self {
             database_url,
@@ -204,7 +195,7 @@ impl Config {
             http: HttpOptions {
                 max_bundle_bytes,
                 allowed_origins,
-                limits,
+                limits: http::rate_limits(&set)?,
                 verify_concurrency,
                 proxies: http::proxy_trust(&set)?,
                 connections: http::connection_limits(&set)?,
@@ -369,6 +360,8 @@ mod tests {
             ("CRISP_LIMIT_QUERY", "9/10"),
             ("CRISP_LIMIT_CHALLENGE_PEER", "11/12"),
             ("CRISP_LIMIT_SUGGEST", "13/14"),
+            ("CRISP_LIMIT_DEVICE_CODE", "15/16"),
+            ("CRISP_LIMIT_DEVICE_APPROVE", "17/18"),
         ]);
         let limits = load(&vars).unwrap().http.limits;
         let pairs: Vec<(u32, u64)> = [
@@ -379,13 +372,25 @@ mod tests {
             limits.query,
             limits.challenge_peer,
             limits.suggest,
+            limits.device_code,
+            limits.device_approve,
         ]
         .iter()
         .map(|budget| (budget.requests.get(), budget.period.as_secs()))
         .collect();
         assert_eq!(
             pairs,
-            [(1, 2), (3, 4), (5, 6), (7, 8), (9, 10), (11, 12), (13, 14)]
+            [
+                (1, 2),
+                (3, 4),
+                (5, 6),
+                (7, 8),
+                (9, 10),
+                (11, 12),
+                (13, 14),
+                (15, 16),
+                (17, 18)
+            ]
         );
     }
 

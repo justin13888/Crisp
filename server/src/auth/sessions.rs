@@ -83,7 +83,8 @@ pub async fn logout(
 
 /// Ends every session of the caller's account, including the one that
 /// authenticated this request: every token it was ever issued stops
-/// authenticating immediately, on every device.
+/// authenticating immediately, on every device. An approved agent device stays
+/// approved and may sign in again; remove it to keep it out.
 #[kynos::post("/auth/logout-all")]
 #[tracing::instrument(level = "info", skip_all)]
 pub async fn logout_all(

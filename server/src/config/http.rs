@@ -9,6 +9,7 @@ use eyre::eyre;
 use kynos::http::forwarded::{Network, ProxyHeader, TrustedProxies};
 
 use super::DEFAULT_MAX_BUNDLE_BYTES;
+use super::parse::parse_budget;
 use crate::limits::RateLimits;
 
 /// The default time a client has to send a request head, and the longest an
@@ -147,6 +148,27 @@ impl Default for ConnectionLimits {
                 .unwrap_or(NonZeroUsize::MIN),
         }
     }
+}
+
+/// Reads the abuse budgets (`CRISP_LIMIT_*`) through `set`.
+///
+/// # Errors
+///
+/// Returns an error if a budget is malformed.
+pub(super) fn rate_limits(set: &impl Fn(&str) -> Option<String>) -> eyre::Result<RateLimits> {
+    let defaults = RateLimits::default();
+    let limit = |key: &str, default| parse_budget(key, set(key), default);
+    Ok(RateLimits {
+        register: limit("CRISP_LIMIT_REGISTER", defaults.register)?,
+        challenge: limit("CRISP_LIMIT_CHALLENGE", defaults.challenge)?,
+        challenge_peer: limit("CRISP_LIMIT_CHALLENGE_PEER", defaults.challenge_peer)?,
+        login: limit("CRISP_LIMIT_LOGIN", defaults.login)?,
+        device_code: limit("CRISP_LIMIT_DEVICE_CODE", defaults.device_code)?,
+        device_approve: limit("CRISP_LIMIT_DEVICE_APPROVE", defaults.device_approve)?,
+        publish: limit("CRISP_LIMIT_PUBLISH", defaults.publish)?,
+        suggest: limit("CRISP_LIMIT_SUGGEST", defaults.suggest)?,
+        query: limit("CRISP_LIMIT_QUERY", defaults.query)?,
+    })
 }
 
 /// Reads the connection limits through `set`, which yields a variable's value

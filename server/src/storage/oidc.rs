@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use sea_orm::ActiveModelTrait;
 use sea_orm::{ConnectionTrait, DbBackend, DbErr, QueryResult, Statement, TransactionTrait, Value};
 
-use super::{InsertError, PgStorage, session_digest, sessions};
+use super::{InsertError, PgStorage, Validity, session_digest, sessions};
 use crate::db::{account, session};
 use crate::util::now_epoch;
 
@@ -24,7 +24,7 @@ mod model;
 
 pub use model::{
     Ends, LinkError, LinkedSession, LinkedSubject, LogoutScope, NewCode, NewLogin, NewLogout,
-    SignInCode, StartedLogin,
+    ProviderSession, SignInCode, StartedLogin,
 };
 
 /// The transaction-scoped advisory lock of rule 1 (the bytes of `crispoid`).
@@ -55,19 +55,21 @@ pub trait OidcStore: Send + Sync {
         code: &str,
     ) -> Result<(), LinkError>;
     /// Stores a session for the login `code` stands for and spends the code,
-    /// linking the account to its subject if it was linked to none.
+    /// linking the account to its subject if it was linked to none. It
+    /// renews the approval of every device that subject's accounts hold.
     async fn create_linked_session(
         &self,
         session: session::ActiveModel,
         code: &str,
     ) -> Result<LinkedSession, DbErr>;
     /// [`Storage::valid_session`](super::Storage::valid_session), for a
-    /// session issued through `issuer` only.
+    /// session issued through the issuer `validity` names, or to a device
+    /// whose approval is still valid.
     async fn valid_linked_session(
         &self,
         token: &str,
-        issuer: &str,
-    ) -> Result<Option<session::Model>, DbErr>;
+        validity: Validity<'_>,
+    ) -> Result<Option<ProviderSession>, DbErr>;
     /// Accepts a logout: ends every session and code it covers and returns
     /// how many sessions there were, or `None` if its `jti` was accepted
     /// before.
@@ -75,7 +77,7 @@ pub trait OidcStore: Send + Sync {
 }
 
 /// A Postgres statement with positional `values`.
-fn statement(sql: &str, values: impl IntoIterator<Item = Value>) -> Statement {
+pub(super) fn statement(sql: &str, values: impl IntoIterator<Item = Value>) -> Statement {
     Statement::from_sql_and_values(DbBackend::Postgres, sql, values)
 }
 
@@ -123,8 +125,8 @@ async fn link(
 ) -> Result<bool, DbErr> {
     let LinkedSubject { issuer, sub, .. } = subject;
     txn.execute_raw(statement(
-        "INSERT INTO oidc_identities (usr_id, issuer, sub, linked_at) \
-         VALUES ($1, $2, $3, $4) ON CONFLICT (usr_id) DO NOTHING",
+        "INSERT INTO oidc_identities (usr_id, issuer, sub, linked_at, signed_in_at) \
+         VALUES ($1, $2, $3, $4, $4) ON CONFLICT (usr_id) DO NOTHING",
         [
             usr_id.into(),
             issuer.as_str().into(),
@@ -265,6 +267,14 @@ impl OidcStore for PgStorage {
             .await?;
         sessions::create(&txn, session).await?;
         let LinkedSubject { issuer, sub, sid } = code.subject;
+        let signed_in =
+            "UPDATE oidc_identities SET signed_in_at = $3 WHERE issuer = $1 AND sub = $2";
+        let values = [
+            issuer.as_str().into(),
+            sub.as_str().into(),
+            now_epoch().into(),
+        ];
+        txn.execute_raw(statement(signed_in, values)).await?;
         txn.execute_raw(statement(
             "INSERT INTO oidc_sessions (token, issuer, sub, sid) VALUES ($1, $2, $3, $4)",
             [token.into(), issuer.into(), sub.into(), sid.into()],
@@ -278,9 +288,9 @@ impl OidcStore for PgStorage {
     async fn valid_linked_session(
         &self,
         token: &str,
-        issuer: &str,
-    ) -> Result<Option<session::Model>, DbErr> {
-        sessions::valid_from(&self.db, token, issuer).await
+        validity: Validity<'_>,
+    ) -> Result<Option<ProviderSession>, DbErr> {
+        sessions::valid_from(&self.db, token, validity).await
     }
 
     #[tracing::instrument(level = "debug", skip_all)]

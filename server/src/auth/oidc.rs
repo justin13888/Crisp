@@ -85,7 +85,7 @@ operation_error! {
 }
 
 /// The provider's settings, on a server that has one.
-fn options(settings: &Settings) -> Result<&OidcOptions, BadRequest> {
+pub(super) fn options(settings: &Settings) -> Result<&OidcOptions, BadRequest> {
     settings.oidc.as_ref().ok_or_else(|| {
         BadRequest::new("this server does not sign in through an OpenID Connect provider")
     })
@@ -319,6 +319,8 @@ mod tests {
             )
             .unwrap(),
             session_ttl_secs: 60,
+            device_session_ttl_secs: 60,
+            device_approval_ttl_secs: 60,
         };
         let http = HttpOptions {
             allowed_origins: Some(vec!["http://localhost:3000".to_owned()]),

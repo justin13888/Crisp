@@ -1,5 +1,5 @@
-//! The background purge of expired sessions, login challenges, and idle
-//! rate-limit counters.
+//! The background purge of expired sessions, login challenges, provider
+//! logins, device approval codes, and idle rate-limit counters.
 //!
 //! Expired rows are already ignored by every read, and an idle counter is
 //! indistinguishable from a fresh one, so purging is hygiene, not

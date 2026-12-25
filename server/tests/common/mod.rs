@@ -40,6 +40,7 @@ use serde_json::{Value, json};
 /// The fixed platform seed used by the test server.
 pub const PLATFORM_SEED: [u8; 32] = [42u8; 32];
 
+mod devices;
 mod mock;
 mod moderation;
 pub mod oidc;

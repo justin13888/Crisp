@@ -6,10 +6,11 @@ use async_trait::async_trait;
 use crisp_server::db::{account, session};
 use crisp_server::storage::{
     Ends, InsertError, LinkError, LinkedSession, LinkedSubject, NewCode, NewLogin, NewLogout,
-    OidcStore, SignInCode, StartedLogin, session_digest,
+    OidcStore, ProviderSession, SignInCode, StartedLogin, Validity, session_digest,
 };
 use sea_orm::DbErr;
 
+use super::devices::DeviceTables;
 use super::mock::{Inner, MockStorage};
 use super::now;
 use super::rows::{account_model, session_model};
@@ -21,12 +22,15 @@ pub struct OidcTables {
     pub logins: Vec<(NewLogin, i64)>,
     /// Unredeemed codes.
     pub codes: Vec<NewCode>,
-    /// `usr_id` and the subject it is linked to.
-    pub identities: Vec<(String, LinkedSubject)>,
+    /// `usr_id`, the subject it is linked to, and when that subject last
+    /// signed in.
+    pub identities: Vec<(String, LinkedSubject, i64)>,
     /// Session digests and where each came from.
     pub sessions: Vec<(String, LinkedSubject)>,
     /// Accepted logouts, with their place in the order.
     pub logouts: Vec<(NewLogout, i64)>,
+    /// The `device*` tables.
+    pub devices: DeviceTables,
     /// `oidc_order_seq`.
     seq: i64,
 }
@@ -46,13 +50,22 @@ impl OidcTables {
 
     /// Links `usr_id` unless it is linked; whether it is now linked to `to`.
     fn link(&mut self, usr_id: &str, to: &LinkedSubject) -> bool {
-        match self.identities.iter().find(|(id, _)| id == usr_id) {
-            Some((_, subject)) => (&subject.issuer, &subject.sub) == (&to.issuer, &to.sub),
+        match self.identities.iter().find(|(id, ..)| id == usr_id) {
+            Some((_, subject, _)) => (&subject.issuer, &subject.sub) == (&to.issuer, &to.sub),
             None => {
-                self.identities.push((usr_id.to_owned(), to.clone()));
+                self.identities.push((usr_id.to_owned(), to.clone(), now()));
                 true
             }
         }
+    }
+
+    /// Whether the owner of `usr_id` signed in recently enough.
+    pub(super) fn valid(&self, usr_id: &str, validity: Validity<'_>) -> bool {
+        self.identities.iter().any(|(id, subject, signed_in_at)| {
+            id == usr_id
+                && subject.issuer == validity.issuer
+                && *signed_in_at > validity.signed_in_after
+        })
     }
 
     /// Drops every expired row, as `purge_expired` does.
@@ -60,6 +73,7 @@ impl OidcTables {
         self.logins.retain(|(login, _)| login.expires_at > now);
         self.codes.retain(|code| code.expires_at > now);
         self.logouts.retain(|(logout, _)| logout.expires_at > now);
+        self.devices.requests.retain(|r| r.expires_at > now);
     }
 }
 
@@ -68,10 +82,13 @@ fn covers(logout: &NewLogout, subject: &LinkedSubject) -> bool {
     logout.issuer == subject.issuer && logout.scope.ends(subject) != Ends::No
 }
 
-/// Drops the links of accounts that are gone, as the schema's cascade does.
+/// Drops the links and devices of accounts that are gone, as the schema's cascade does.
 pub(super) fn cascade(inner: &mut Inner) {
     let accounts: Vec<String> = inner.accounts.iter().map(|a| a.usr_id.clone()).collect();
-    (inner.oidc.identities).retain(|(usr_id, _)| accounts.contains(usr_id));
+    (inner.oidc.identities).retain(|(usr_id, ..)| accounts.contains(usr_id));
+    let devices = &mut inner.oidc.devices;
+    (devices.approved).retain(|(usr_id, _)| accounts.contains(usr_id));
+    (devices.requests).retain(|request| accounts.contains(&request.usr_id));
 }
 
 #[async_trait]
@@ -165,6 +182,11 @@ impl OidcStore for MockStorage {
             return Ok(LinkedSession::LinkedElsewhere);
         }
         inner.oidc.codes.retain(|c| c.code != code);
+        for (_, linked, signed_in_at) in &mut inner.oidc.identities {
+            if (&linked.issuer, &linked.sub) == (&subject.issuer, &subject.sub) {
+                *signed_in_at = now();
+            }
+        }
         inner.oidc.sessions.push((session.token.clone(), subject));
         inner.sessions.push(session);
         Ok(LinkedSession::Created)
@@ -173,18 +195,21 @@ impl OidcStore for MockStorage {
     async fn valid_linked_session(
         &self,
         token: &str,
-        issuer: &str,
-    ) -> Result<Option<session::Model>, DbErr> {
+        validity: Validity<'_>,
+    ) -> Result<Option<ProviderSession>, DbErr> {
         self.check("valid_linked_session")?;
         let inner = self.inner.lock().unwrap();
         let digest = session_digest(token);
         let linked = |(token, subject): &(String, LinkedSubject)| {
-            *token == digest && subject.issuer == issuer
+            *token == digest && subject.issuer == validity.issuer
         };
-        if !inner.oidc.sessions.iter().any(linked) {
-            return Ok(None);
-        }
-        Ok(inner.live_session(token))
+        let device = inner.oidc.devices.session(&digest);
+        let live = inner.live_session(token);
+        Ok(live.and_then(|session| match device {
+            Some(_) if !inner.oidc.valid(&session.usr_id, validity) => None,
+            None if !inner.oidc.sessions.iter().any(linked) => None,
+            device => Some(ProviderSession { session, device }),
+        }))
     }
 
     async fn record_logout(&self, logout: NewLogout) -> Result<Option<u64>, DbErr> {

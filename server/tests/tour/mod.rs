@@ -6,6 +6,7 @@
 
 pub mod admin_guard;
 pub mod deletion;
+pub mod devices;
 pub mod moderation;
 pub mod oidc;
 pub mod outage;
@@ -109,6 +110,8 @@ pub fn throttled_config(requests: u32) -> Config {
         challenge: budget,
         challenge_peer: budget,
         login: budget,
+        device_code: budget,
+        device_approve: budget,
         publish: budget,
         suggest: budget,
         query: budget,

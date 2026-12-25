@@ -16,7 +16,7 @@ use crate::state::{CpuPool, Platform, Store};
 use crate::util::now_epoch;
 
 /// Decodes a hex string into bytes, mapping failure to a 400.
-fn from_hex(label: &str, value: &str) -> Result<Vec<u8>, BadRequest> {
+pub(super) fn from_hex(label: &str, value: &str) -> Result<Vec<u8>, BadRequest> {
     hex::decode(value.trim()).map_err(|_| BadRequest::new(format!("{label} is not valid hex")))
 }
 
@@ -26,17 +26,14 @@ fn from_hex(label: &str, value: &str) -> Result<Vec<u8>, BadRequest> {
 ///
 /// # Errors
 ///
-/// Returns an error if the nonce is not hex or the signature does not verify
-/// under `keyset`.
+/// Returns an error if the signature does not verify under `keyset`.
 pub fn verify_login_signature(
     keyset: &PublicKeySet,
     audience: &str,
-    nonce: &str,
+    nonce: &[u8],
     signature: &[u8],
 ) -> crisp_core::Result<()> {
-    let nonce = hex::decode(nonce)
-        .map_err(|_| crisp_core::CrispError::input("the challenge nonce is not hex"))?;
-    verify_composite(keyset, &login_message(audience, &nonce)?, signature)
+    verify_composite(keyset, &login_message(audience, nonce)?, signature)
 }
 
 /// Rebuilds a [`PublicKeySet`] from a stored account row.
@@ -126,17 +123,43 @@ pub(super) async fn verified_account(
 ///
 /// # Errors
 ///
+/// [`BadRequest`] for a signature that is not hex, and otherwise as
+/// [`answered_challenge`].
+pub(super) async fn key_login(
+    storage: &Store,
+    platform: &Platform,
+    cpu: &CpuPool,
+    request: &LoginRequest,
+) -> Result<account::Model, LoginError> {
+    let signature = from_hex("signature", &request.signature)?;
+    answered_challenge(
+        storage,
+        platform,
+        cpu,
+        &request.nonce,
+        move |keyset, audience, nonce| verify_login_signature(keyset, audience, nonce, &signature),
+    )
+    .await
+}
+
+/// Consumes the challenge `nonce` names and returns the account it was issued
+/// to, if `verify` accepts the answer. It is given the account's key, the
+/// audience the answer must be bound to, and the nonce's bytes.
+///
+/// # Errors
+///
 /// [`Unauthorized`] for an unknown, used, expired, or wrongly answered
 /// challenge, and [`AccountSuspended`] once the signature proved the key.
 pub(super) async fn answered_challenge(
     storage: &Store,
     platform: &Platform,
     cpu: &CpuPool,
-    request: &LoginRequest,
+    nonce: &str,
+    verify: impl FnOnce(&PublicKeySet, &str, &[u8]) -> crisp_core::Result<()> + Send + 'static,
 ) -> Result<account::Model, LoginError> {
     let refused = || Unauthorized::new("the challenge is unknown, expired, or was not answered");
 
-    let Some(challenge) = storage.take_challenge(&request.nonce).await? else {
+    let Some(challenge) = storage.take_challenge(nonce).await? else {
         tracing::info!("login rejected: unknown or already-used nonce");
         return Err(refused().into());
     };
@@ -149,17 +172,14 @@ pub(super) async fn answered_challenge(
         return Err(refused().into());
     };
 
-    let signature = from_hex("signature", &request.signature)?;
     let audience = platform.user_id().to_owned();
     let keyset = account_keyset(&account);
-    let nonce = request.nonce.clone();
+    let nonce = from_hex("nonce", nonce)?;
     let verified = cpu
-        .run("login", move || {
-            verify_login_signature(&keyset, &audience, &nonce, &signature).is_ok()
-        })
+        .run("login", move || verify(&keyset, &audience, &nonce))
         .await?;
-    if !verified {
-        tracing::info!(usr_id = %account.usr_id, "login rejected: bad signature");
+    if let Err(error) = verified {
+        tracing::info!(usr_id = %account.usr_id, %error, "login rejected: bad signature");
         return Err(refused().into());
     }
     // Only after the signature verifies, so a suspension is disclosed to the
@@ -181,10 +201,9 @@ mod tests {
         let message = login_message("usr1server", &[0xab, 0xcd]).unwrap();
         let signature = key.sign(&message).unwrap();
         let keyset = key.public_keyset();
-        assert!(verify_login_signature(&keyset, "usr1server", "abcd", &signature).is_ok());
-        assert!(verify_login_signature(&keyset, "usr1other", "abcd", &signature).is_err());
-        assert!(verify_login_signature(&keyset, "usr1server", "abce", &signature).is_err());
-        assert!(verify_login_signature(&keyset, "usr1server", "zz", &signature).is_err());
+        assert!(verify_login_signature(&keyset, "usr1server", &[0xab, 0xcd], &signature).is_ok());
+        assert!(verify_login_signature(&keyset, "usr1other", &[0xab, 0xcd], &signature).is_err());
+        assert!(verify_login_signature(&keyset, "usr1server", &[0xab, 0xce], &signature).is_err());
     }
 
     #[test]

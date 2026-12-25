@@ -19,6 +19,7 @@ use crate::db::{account, bundle, challenge, recipe_index, session};
 use crate::quota::{Quota, Usage};
 
 mod deletion;
+mod devices;
 mod error;
 mod moderation;
 mod oidc;
@@ -27,6 +28,7 @@ mod sessions;
 mod suggestions;
 
 pub use deletion::{Unpublish, unpublish_outcome};
+pub use devices::{Device, DeviceRequest, DeviceSession, DeviceStore, Validity};
 pub use error::{BundleInsertError, InsertError, is_unavailable};
 pub use moderation::{
     FileReport, Lift, Moderation, NewReport, NewSuspension, NewTakedown, Resolve, Suspend,
@@ -34,7 +36,7 @@ pub use moderation::{
 };
 pub use oidc::{
     Ends, LinkError, LinkedSession, LinkedSubject, LogoutScope, NewCode, NewLogin, NewLogout,
-    OidcStore, SignInCode, StartedLogin,
+    OidcStore, ProviderSession, SignInCode, StartedLogin,
 };
 pub use sessions::session_digest;
 pub use suggestions::{FileSuggestion, NewSuggestion, ResolveSuggestion, Suggestions};
@@ -83,13 +85,16 @@ pub struct SearchQuery {
 
 /// The repository abstraction over persistent storage. The moderation
 /// operations are its [`Moderation`] supertrait, the ingredient suggestion
-/// queue its [`Suggestions`] supertrait, and what OpenID Connect sign-in
-/// remembers its [`OidcStore`] supertrait.
+/// queue its [`Suggestions`] supertrait, what OpenID Connect sign-in
+/// remembers its [`OidcStore`] supertrait, and the agent devices its
+/// [`DeviceStore`] supertrait.
 // `async_trait` marks each boxed-future method `#[must_use]`, which clippy then
 // flags as redundant on a `Result`-returning method; the attribute is not ours.
 #[allow(clippy::double_must_use)]
 #[async_trait]
-pub trait Storage: Moderation + Suggestions + OidcStore + Send + Sync + 'static {
+pub trait Storage:
+    Moderation + Suggestions + OidcStore + DeviceStore + Send + Sync + 'static
+{
     /// Checks that the backing store is reachable and answering, for the
     /// readiness probe. An in-memory implementation has nothing to lose a
     /// connection to, so the default reports it ready.
@@ -129,7 +134,8 @@ pub trait Storage: Moderation + Suggestions + OidcStore + Send + Sync + 'static 
     /// Lists the unexpired sessions `usr_id` holds, newest first.
     async fn sessions_for(&self, usr_id: &str) -> Result<Vec<session::Model>, DbErr>;
     /// Deletes every session and challenge that expired at or before `now`,
-    /// and every expired row of [`OidcStore`]'s, which it does not count.
+    /// and every expired row of [`OidcStore`]'s and [`DeviceStore`]'s, which
+    /// it does not count.
     async fn purge_expired(&self, now: i64) -> Result<PurgeCounts, DbErr>;
 
     /// Inserts a bundle and its index rows in a single transaction, once
@@ -288,6 +294,7 @@ impl Storage for PgStorage {
             .await?
             .rows_affected;
         oidc::purge(&self.db, now).await?;
+        devices::purge(&self.db, now).await?;
         Ok(PurgeCounts {
             sessions,
             challenges,
