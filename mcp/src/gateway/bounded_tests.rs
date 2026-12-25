@@ -145,6 +145,43 @@ fn the_default_limits_are_the_documented_constants() {
     );
 }
 
+/// The key-exchange groups in the TLS ClientHello `stream` opens with, in the
+/// order the client prefers them.
+async fn offered_groups(mut stream: TcpStream) -> Vec<rustls::NamedGroup> {
+    let mut acceptor = rustls::server::Acceptor::default();
+    let mut buffer = [0u8; 4096];
+    loop {
+        let read = stream.read(&mut buffer).await.expect("reads");
+        assert!(read > 0, "the connection ended before its ClientHello");
+        let mut received = &buffer[..read];
+        while !received.is_empty() {
+            acceptor.read_tls(&mut received).expect("takes TLS bytes");
+        }
+        let accepted = acceptor.accept().map_err(|(error, _)| error);
+        if let Some(accepted) = accepted.expect("a valid ClientHello") {
+            let hello = accepted.client_hello();
+            return hello.named_groups().expect("offers groups").to_vec();
+        }
+    }
+}
+
+#[tokio::test]
+async fn tls_offers_the_post_quantum_hybrid_key_exchange_first() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+    let url = format!("https://{}", listener.local_addr().expect("address"));
+    let hello = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("accepts");
+        offered_groups(stream).await
+    });
+    // The server hangs up after the ClientHello, so the request itself fails.
+    let refused = gateway(url, Signer::new(None)).download("rcp1x").await;
+    assert!(refused.is_err());
+    let groups = hello.await.expect("reads the ClientHello");
+    assert_eq!(groups.first(), Some(&rustls::NamedGroup::X25519MLKEM768));
+    // Preferred, not required: a server without the hybrid can still connect.
+    assert!(groups.contains(&rustls::NamedGroup::X25519), "{groups:?}");
+}
+
 #[tokio::test]
 async fn a_response_within_the_cap_downloads() {
     static ROUTES: [(&str, Reply); 1] = [(BUNDLE, Reply::Body(b"bundle", BINARY))];

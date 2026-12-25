@@ -998,6 +998,7 @@ dependencies = [
  "kynos",
  "reqwest",
  "rmcp",
+ "rustls",
  "schemars 1.2.3",
  "sea-orm",
  "secrecy",
