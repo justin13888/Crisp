@@ -6,8 +6,6 @@ import * as identity from "../../lib/identity";
 import type { ServerContextValue } from "../../lib/servers";
 import * as servers from "../../lib/servers";
 
-// React DOM decides whether a DOM exists when it is first imported, so the
-// DOM is registered before the dynamic imports below.
 GlobalRegistrator.register({ url: "http://localhost/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

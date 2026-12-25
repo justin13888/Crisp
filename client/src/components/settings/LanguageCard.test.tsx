@@ -1,8 +1,6 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
-// React DOM decides whether a DOM exists when it is first imported, so the
-// DOM is registered before the dynamic imports below.
 GlobalRegistrator.register({ url: "http://localhost/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 afterAll(() => GlobalRegistrator.unregister());
