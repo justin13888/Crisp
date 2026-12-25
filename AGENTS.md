@@ -1,43 +1,15 @@
 # Crisp
 
-A lightning-fast, offline-first cookbook for recording and sharing recipes.
+## Boundaries
 
-## Layout
-
-A monorepo over one shared format engine:
-
-- `core/` — Rust crate `crisp-core`: the single implementation of the Crisp
-  format — canonical CBOR, Composite ML-DSA signatures, identities and key
-  files, the A–E verification pipeline, authoring (seal/revise/fork/endorse),
-  and rendering (scaling, units, formatting, the recipe view).
-- `server/` — Rust crate `crisp-server`: a [kynos](https://crates.io/crates/kynos)
-  + PostgreSQL backend that stores, verifies, endorses, and indexes bundles.
-  A thin application layer over `crisp-core`. Its OpenAPI 3.2 document
-  (`spec/openapi.json`) is generated from its routes.
-- `wasm/` — Rust crate `crisp-wasm`: `crisp-core` plus the
-  [spargen](https://crates.io/crates/spargen)-generated client for
-  `spec/openapi.json`, compiled to WebAssembly. It is the client's entire
-  engine; its TypeScript declarations are generated from the Rust types into
-  `client/src/generated/crisp.d.ts`.
-- `mcp/` — Rust crate `crisp-mcp`: an [rmcp](https://crates.io/crates/rmcp)
-  stdio MCP server over `crisp-core` and its own spargen-generated client for
-  `spec/openapi.json`. LLM clients draft recipes as JSON; it validates, seals
-  with the user's key file, stores, and publishes them. Its tool names are a
-  contract with the separate `crisp-skills` repository (`docs/mcp.md`).
-- `client/` — the web app: an rsbuild + React + TypeScript PWA. A thin UI
-  layer over `crisp-wasm` — no format, crypto, unit, or protocol logic in TS.
-- `spec/` — the Crisp format: `crisp-v1.cddl` (structure, normative),
-  `README.md` (semantics), `compliance/` (generated test suite),
-  `openapi.json` (generated server contract), and `ingredients/` (the
-  generated ingredient index, ODbL). Treat it as the source of truth.
-- `tools/ingredients/` — Rust crate `crisp-ingredients` (unpublished): the
-  importer that regenerates `spec/ingredients/` from pinned open-data sources
-  and the committed rules in `tools/ingredients/rules/`
-  (`docs/ingredient-index.md`).
-
-`core`, `server`, `wasm`, `mcp`, and `tools/ingredients` form a Cargo
-workspace at the repo root;
-`client` is toolchained independently with Bun.
+- Treat `spec/` as the source of truth: `spec/crisp-v1.cddl` is normative for
+  the format's structure, and `spec/README.md` defines its semantics.
+- `core/` is the single implementation of the format. `server/` is a thin
+  application layer over it.
+- `client/` is a thin UI layer over `crisp-wasm`, its entire engine: no
+  format, crypto, unit, or protocol logic in TS.
+- The `mcp/` tool names are a contract with the separate `crisp-skills`
+  repository (`docs/mcp.md`).
 
 ## Code Style
 
@@ -49,45 +21,17 @@ workspace at the repo root;
 
 ## Quality
 
-Validate the Rust workspace (`core/` + `server/` + `wasm/` + `mcp/`):
+Validate with the `Justfile` recipes (`just --list`) and, for the client, the
+scripts in `client/package.json`.
 
-```bash
-just test               # correctness (cargo test --workspace)
-just format-check       # formatting
-just lint               # lint (clippy -D warnings)
-just coverage           # coverage report
-just wasm               # build crisp-wasm + refresh client/src/generated
-just wasm-test          # crisp-wasm tests under Node
-just openapi            # regenerate spec/openapi.json after changing routes
-just compliance         # regenerate spec/compliance after changing the format
-just ingredients        # regenerate spec/ingredients after changing tools/ingredients/rules
-just ingredients-check  # fail if spec/ingredients is stale (CI)
-just mutants [base]     # mutation-test Rust changed since base (cargo-mutants)
-just file-size          # per-package line thresholds (core 614, server 456, wasm 400, mcp 400, client 415)
-```
-
-`just file-size` fails when a file in `core/`, `server/`, `wasm/`, `mcp/`,
-or `client/` exceeds its package's line threshold, unless
-`scripts/file-size-baseline.txt` lists it. The baseline only shrinks: a
-listed file may not grow past its recorded count, and an entry whose file is
-back within the threshold must be removed. Split a long file rather than
-adding it there.
-
-Validate the client (`client/`):
-
-```bash
-bun test                # correctness
-bun run typecheck       # tsc --noEmit (strict)
-bun run build           # production build
-bun x biome format .    # formatting
-bun x biome lint .      # lint
-bun run e2e             # Playwright end-to-end (phone + tablet)
-```
-
-The client loads `crisp-wasm` from `client/public/crisp-wasm/` — run
-`just wasm` to (re)generate it. That directory is a git-ignored build
-artifact; `client/src/generated/crisp.d.ts` is its committed declaration file
-and CI fails if it is stale.
+- When `just file-size` fails, split the file rather than adding it to
+  `scripts/file-size-baseline.txt`. The baseline only shrinks: a listed file
+  may not grow, and an entry whose file is back within its package's threshold
+  must be removed.
+- The client loads `crisp-wasm` from the git-ignored
+  `client/public/crisp-wasm/`: run `just wasm` to (re)generate it. That also
+  refreshes `client/src/generated/crisp.d.ts`, which is committed; CI fails if
+  it is stale.
 
 ## Code quality rules
 
