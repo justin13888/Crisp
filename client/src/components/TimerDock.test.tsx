@@ -292,6 +292,40 @@ describe("TimersProvider + TimerDock", () => {
     api = mounted;
   });
 
+  test("changes are still saved after loading fails", async () => {
+    const writes: string[][] = [];
+    const persistence = {
+      load: () => Promise.reject(new Error("storage unavailable")),
+      save: async (timers: readonly Timer[]) => {
+        writes.push(timers.map((t) => t.id));
+      },
+    };
+    const mounted = api;
+    const failed = createRoot(document.createElement("div"));
+    await act(async () => {
+      failed.render(
+        <TimersProvider
+          clock={clock}
+          alarm={fakeAlarm().alarm}
+          persistence={persistence}
+        >
+          <Probe />
+        </TimersProvider>,
+      );
+    });
+    expect(timersApi().ready).toBe(true);
+    expect(writes).toEqual([]);
+
+    const input = { context: { title: "Stew" }, durationMs: MIN };
+    await act(async () => {
+      timersApi().start({ ...input, id: "stew", label: "Stew" });
+    });
+    expect(writes).toEqual([["stew"]]);
+
+    await act(async () => failed.unmount());
+    api = mounted;
+  });
+
   test("dismiss removes a timer and stops its alarm", async () => {
     await click("Dismiss Eggs timer");
     expect(rows()).not.toContain("eggs");
