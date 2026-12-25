@@ -44,9 +44,10 @@ pub enum SigningAlg {
     Core(Core),
 }
 
-/// Every algorithm that may sign an ID token or a logout token: EdDSA
-/// (Ed25519), ECDSA on P-256 and P-384, RSA PKCS#1 v1.5 and PSS, and
-/// ML-DSA-65.
+/// Every algorithm that may sign an ID token or a logout token, the fewest
+/// that cover every provider: RS256, which OpenID Connect requires of each;
+/// Ed25519, ES256, and PS256, the only ones FAPI 2.0 permits; and ML-DSA-65,
+/// the only post-quantum one.
 #[must_use]
 pub fn allowed_algorithms() -> Vec<SigningAlg> {
     let mut algorithms = vec![SigningAlg::MlDsa(MlDsaAlg::MlDsa65)];
@@ -54,13 +55,8 @@ pub fn allowed_algorithms() -> Vec<SigningAlg> {
         [
             Core::EdDsa,
             Core::EcdsaP256Sha256,
-            Core::EcdsaP384Sha384,
             Core::RsaSsaPkcs1V15Sha256,
-            Core::RsaSsaPkcs1V15Sha384,
-            Core::RsaSsaPkcs1V15Sha512,
             Core::RsaSsaPssSha256,
-            Core::RsaSsaPssSha384,
-            Core::RsaSsaPssSha512,
         ]
         .map(SigningAlg::Core),
     );
