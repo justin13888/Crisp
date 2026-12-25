@@ -122,6 +122,9 @@ export function TimersProvider({
         if (cancelled) return;
         const current = engine.getTimers();
         const ids = new Set(current.map((t) => t.id));
+        // A timer started before loading finished has not been saved: let the
+        // change below save the merged set.
+        if (current.length > 0) loaded.current = true;
         engine.load([...saved.filter((t) => !ids.has(t.id)), ...current]);
         log.info("timers.loaded", { count: saved.length });
       })
