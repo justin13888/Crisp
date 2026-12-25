@@ -123,7 +123,23 @@ describe("TimersProvider + TimerDock", () => {
     expect(saved).toEqual([]);
   });
 
+  test("a change renders without act, whichever test file ran before", async () => {
+    // React DOM is shared by all test files: see test/setup.ts.
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+    try {
+      const input = { context: { title: "Tea" }, durationMs: MIN };
+      timersApi().start({ ...input, id: "tea", label: "Tea" });
+      await Promise.resolve();
+      expect(rows()).toEqual(["tea"]);
+    } finally {
+      Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    }
+    await act(async () => timersApi().dismiss("tea"));
+    expect(rows()).toEqual([]);
+  });
+
   test("starting a timer primes the alarm and shows a countdown", async () => {
+    const primed = fake.primed();
     await act(async () => {
       timersApi().start({
         id: "pasta",
@@ -132,7 +148,7 @@ describe("TimersProvider + TimerDock", () => {
         durationMs: 9 * MIN,
       });
     });
-    expect(fake.primed()).toBe(1);
+    expect(fake.primed()).toBe(primed + 1);
     expect(rows()).toEqual(["pasta"]);
     expect(document.querySelector('[role="timer"]')?.textContent).toBe("09:00");
     const link = document.querySelector(".timer__context a");
