@@ -6,7 +6,6 @@
 //! It is no identity: it signs nothing but sign-ins, and removing the device
 //! in the web app makes it worthless.
 
-use std::fs::OpenOptions;
 use std::io::{ErrorKind, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -84,35 +83,40 @@ impl Device {
 
 /// Makes a key file at `path`, unless something is there already: another
 /// process's key is as good, and an existing one is never overwritten.
+///
+/// The key is written to a private file beside `path` and only then moved
+/// there, so no process ever reads half a key and an interrupted write leaves
+/// `path` free for the next attempt.
 fn create(path: &Path) -> Result<(), SignerError> {
+    if path.exists() {
+        return Ok(());
+    }
     let failed = |e: &dyn std::fmt::Display| {
         SignerError(format!(
             "could not create {KEY_FILE} {}: {e}",
             path.display()
         ))
     };
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| failed(&e))?;
-    }
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    let mut file = match options.open(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => return Ok(()),
-        Err(e) => return Err(failed(&e)),
-    };
+    let dir = path.parent().unwrap_or(Path::new(""));
+    std::fs::create_dir_all(dir).map_err(|e| failed(&e))?;
     let seed = IdentitySeed::generate().map_err(|e| failed(&e))?;
     let mut line = Zeroizing::new(hex::encode(seed.as_bytes()));
     line.push('\n');
-    file.write_all(line.as_bytes())
-        .and_then(|()| file.sync_all())
+    // On Unix a temporary file is readable and writable by its owner only.
+    let mut file = tempfile::Builder::new()
+        .prefix(".device-key-")
+        .tempfile_in(dir)
         .map_err(|e| failed(&e))?;
-    info!(path = %path.display(), "made a device key");
+    file.write_all(line.as_bytes())
+        .and_then(|()| file.as_file().sync_all())
+        .map_err(|e| failed(&e))?;
+    match file.persist_noclobber(path) {
+        Ok(_) => info!(path = %path.display(), "made a device key"),
+        Err(e) if e.error.kind() == ErrorKind::AlreadyExists => {
+            debug!(path = %path.display(), "another process made the device key first");
+        }
+        Err(e) => return Err(failed(&e.error)),
+    }
     Ok(())
 }
 
@@ -180,12 +184,28 @@ mod tests {
 
     #[test]
     fn processes_starting_together_agree_on_one_key() {
+        const PROCESSES: usize = 4;
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("device.key");
-        create(&path).expect("made");
-        let before = std::fs::read(&path).expect("file");
-        create(&path).expect("left alone");
-        assert_eq!(std::fs::read(&path).expect("file"), before);
+        for round in 0..100 {
+            let path = dir.path().join(format!("{round}/device.key"));
+            let start = std::sync::Barrier::new(PROCESSES);
+            let seeds: Vec<[u8; SEED_LEN]> = std::thread::scope(|scope| {
+                let started: Vec<_> = (0..PROCESSES)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            start.wait();
+                            create(&path).expect("made or left alone");
+                            *read(&path).expect("a whole key").as_bytes()
+                        })
+                    })
+                    .collect();
+                let ended = started.into_iter().map(|p| p.join().expect("no panic"));
+                ended.collect()
+            });
+            assert!(seeds.iter().all(|seed| *seed == seeds[0]), "round {round}");
+            let left = std::fs::read_dir(path.parent().expect("parent")).expect("dir");
+            assert_eq!(left.count(), 1, "only the key file is left");
+        }
     }
 
     #[cfg(unix)]
