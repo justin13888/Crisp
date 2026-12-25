@@ -1,9 +1,11 @@
 //! Recipe browsing and full-text + faceted search (plan Stage 14).
 //!
-//! Both endpoints read only the denormalized `recipes_index` table, so a
-//! search never opens a stored bundle. `GET /api/v1/recipes` is a newest-first
-//! browse; `GET /api/v1/search` adds a PostgreSQL `tsvector` text match and
-//! cuisine / course / diet / allergen-free / language / ingredient facets.
+//! Both endpoints read only the denormalized `recipes_index` table and which
+//! revision of a document is its latest, so a search never opens a stored
+//! bundle. Each document is one result, by its latest revision.
+//! `GET /api/v1/recipes` is a newest-first browse; `GET /api/v1/search` adds
+//! a PostgreSQL `tsvector` text match and cuisine / course / diet /
+//! allergen-free / language / ingredient facets.
 //! The ingredient facet rolls up the embedded ingredient index's hierarchy
 //! at query time ([`expand_ingredient`]).
 //!
@@ -117,7 +119,7 @@ impl TryFrom<recipe_index::Model> for RecipeSummary {
 /// A page of recipe results.
 #[derive(Debug, Clone, PartialEq, Eq, Schema, Serialize, Deserialize)]
 pub struct RecipePage {
-    /// The result rows.
+    /// The results, one per document.
     pub recipes: Vec<RecipeSummary>,
     /// The page size that was applied.
     pub limit: u64,
@@ -147,10 +149,10 @@ impl RecipePage {
 /// Pagination for `GET /recipes`.
 #[derive(Debug, Default, Schema, QueryParams)]
 pub struct BrowseParams {
-    /// How many recipes to return (default 50).
+    /// How many documents to return (default 50).
     #[schema(minimum = 1, maximum = MAX_LIMIT)]
     pub limit: Option<u64>,
-    /// How many recipes to skip (default 0, at most 10 000).
+    /// How many documents to skip (default 0, at most 10 000).
     #[schema(maximum = MAX_OFFSET)]
     pub offset: Option<u64>,
 }
@@ -176,10 +178,10 @@ pub struct SearchParams {
     /// also matches its descendants and the slugs merged into it, so
     /// `kimchi` finds a recipe coded `kimchi-aged`.
     pub ingredient: Option<String>,
-    /// How many recipes to return (default 50).
+    /// How many documents to return (default 50).
     #[schema(minimum = 1, maximum = MAX_LIMIT)]
     pub limit: Option<u64>,
-    /// How many recipes to skip (default 0, at most 10 000).
+    /// How many documents to skip (default 0, at most 10 000).
     #[schema(maximum = MAX_OFFSET)]
     pub offset: Option<u64>,
 }
@@ -244,7 +246,10 @@ impl SearchParams {
     }
 }
 
-/// Lists indexed recipes, newest first.
+/// Lists published recipes, newest first.
+///
+/// Each document is listed once, by its latest revision; a book by its first
+/// recipe.
 ///
 /// Shares the query budget with search, per client address (see
 /// [`crate::limits`]).
@@ -270,6 +275,9 @@ pub async fn browse(
 }
 
 /// Full-text and faceted recipe search.
+///
+/// Only the latest revision of each document is searched, and each document
+/// is one result; a book is listed by its first matching recipe.
 ///
 /// Shares the query budget with browse, per client address (see
 /// [`crate::limits`]).

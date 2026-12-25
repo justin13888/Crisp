@@ -15,11 +15,13 @@
 //! `recipes_index` ingredient facet lives in `db/ingredients.rs`, and the
 //! `ingredient_suggestions` triage queue in `db/suggestions.rs`, the
 //! shared `rate_limits` counters in `db/rate_limits.rs`, the OpenID Connect
-//! sign-in tables in `db/oidc.rs`, and the agent devices in `db/devices.rs`.
+//! sign-in tables in `db/oidc.rs`, the agent devices in `db/devices.rs`, and
+//! the order bundles were stored in, in `db/bundle_order.rs`.
 //!
 //! [`migrate`] applies the migrations under an advisory lock, so replicas
 //! starting together never race on the schema (`db/migrate.rs`).
 
+mod bundle_order;
 mod devices;
 mod ingredients;
 mod migrate;
@@ -254,6 +256,7 @@ mod migration {
                 Box::new(super::rate_limits::RateLimits),
                 Box::new(super::oidc::Oidc),
                 Box::new(super::devices::Devices),
+                Box::new(super::bundle_order::BundleOrder),
             ]
         }
     }

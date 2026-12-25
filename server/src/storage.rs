@@ -8,12 +8,10 @@
 //! never be observed.
 
 use async_trait::async_trait;
-use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter,
+    TransactionTrait,
 };
-use serde_json::json;
 
 use crate::db::{account, bundle, challenge, recipe_index, session};
 use crate::quota::{Quota, Usage};
@@ -21,6 +19,7 @@ use crate::quota::{Quota, Usage};
 mod deletion;
 mod devices;
 mod error;
+mod listing;
 mod moderation;
 mod oidc;
 mod quota;
@@ -77,9 +76,9 @@ pub struct SearchQuery {
     pub ingredients: Vec<Vec<String>>,
     /// An exact identity-language filter.
     pub language: Option<String>,
-    /// The maximum number of rows to return.
+    /// The maximum number of documents to return.
     pub limit: u64,
-    /// The row offset for pagination.
+    /// The number of documents to skip, for pagination.
     pub offset: u64,
 }
 
@@ -173,7 +172,9 @@ pub trait Storage:
     /// every bundle it published, in one transaction; returns what it had
     /// published, or `None` when there is no such account.
     async fn delete_account(&self, usr_id: &str) -> Result<Option<Usage>, DbErr>;
-    /// Fetches the most recently published bundle for a document id.
+    /// Fetches the latest bundle for a document id: the most recently
+    /// published, and of two published in the same second, the one stored
+    /// last.
     async fn bundle_latest(&self, doc_id: &str) -> Result<Option<bundle::Model>, DbErr>;
     /// Fetches the exact `(doc_id, revision)` bundle.
     async fn bundle_exact(
@@ -182,9 +183,13 @@ pub trait Storage:
         revision: &str,
     ) -> Result<Option<bundle::Model>, DbErr>;
 
-    /// Lists indexed recipes, newest first, for paginated browsing.
+    /// Lists documents, newest first, for paginated browsing: one row each,
+    /// from the revision [`Self::bundle_latest`] answers with. A book is
+    /// listed by its first recipe.
     async fn browse(&self, limit: u64, offset: u64) -> Result<Vec<recipe_index::Model>, DbErr>;
-    /// Runs a full-text and faceted recipe search.
+    /// Runs a full-text and faceted search over the rows of each document's
+    /// latest revision, listing as [`Self::browse`] does. A book is listed by
+    /// the first of its recipes that matches.
     async fn search(&self, query: &SearchQuery) -> Result<Vec<recipe_index::Model>, DbErr>;
 }
 
@@ -200,12 +205,6 @@ impl PgStorage {
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db }
     }
-}
-
-/// Builds the JSONB array literal used with the PostgreSQL `@>` containment
-/// operator for a single faceted value.
-fn contains(value: &str) -> serde_json::Value {
-    json!([value])
 }
 
 #[async_trait]
@@ -341,11 +340,7 @@ impl Storage for PgStorage {
 
     #[tracing::instrument(level = "trace", skip(self))]
     async fn bundle_latest(&self, doc_id: &str) -> Result<Option<bundle::Model>, DbErr> {
-        bundle::Entity::find()
-            .filter(bundle::Column::DocId.eq(doc_id))
-            .order_by_desc(bundle::Column::PublishedAt)
-            .one(&self.db)
-            .await
+        listing::latest(&self.db, doc_id).await
     }
 
     #[tracing::instrument(level = "trace", skip(self))]
@@ -363,67 +358,12 @@ impl Storage for PgStorage {
 
     #[tracing::instrument(level = "debug", skip(self))]
     async fn browse(&self, limit: u64, offset: u64) -> Result<Vec<recipe_index::Model>, DbErr> {
-        recipe_index::Entity::find()
-            .order_by_desc(recipe_index::Column::ModifiedAt)
-            .order_by_asc(recipe_index::Column::Id)
-            .limit(limit)
-            .offset(offset)
-            .all(&self.db)
-            .await
+        listing::browse(&self.db, limit, offset).await
     }
 
     #[tracing::instrument(level = "debug", skip(self))]
     async fn search(&self, query: &SearchQuery) -> Result<Vec<recipe_index::Model>, DbErr> {
-        let mut select = recipe_index::Entity::find();
-
-        if let Some(text) = &query.text {
-            select = select.filter(Expr::cust_with_values(
-                "search_vector @@ plainto_tsquery('simple', $1)",
-                [text.clone()],
-            ));
-        }
-        for cuisine in &query.cuisine {
-            select = select.filter(Expr::cust_with_values(
-                "cuisine @> $1::jsonb",
-                [contains(cuisine)],
-            ));
-        }
-        for course in &query.course {
-            select = select.filter(Expr::cust_with_values(
-                "course @> $1::jsonb",
-                [contains(course)],
-            ));
-        }
-        for diet in &query.diet {
-            select = select.filter(Expr::cust_with_values(
-                "diet @> $1::jsonb",
-                [contains(diet)],
-            ));
-        }
-        for allergen in &query.allergen_free {
-            select = select.filter(Expr::cust_with_values(
-                "NOT (allergens @> $1::jsonb)",
-                [contains(allergen)],
-            ));
-        }
-        for any_of in &query.ingredients {
-            // `?|` (any of these keys) is served by the column's GIN index.
-            select = select.filter(Expr::cust_with_values(
-                "ingredient_codes ?| ARRAY(SELECT jsonb_array_elements_text($1::jsonb))",
-                [json!(any_of)],
-            ));
-        }
-        if let Some(language) = &query.language {
-            select = select.filter(recipe_index::Column::Language.eq(language));
-        }
-
-        select
-            .order_by_desc(recipe_index::Column::ModifiedAt)
-            .order_by_asc(recipe_index::Column::Id)
-            .limit(query.limit)
-            .offset(query.offset)
-            .all(&self.db)
-            .await
+        listing::search(&self.db, query).await
     }
 }
 

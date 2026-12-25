@@ -653,7 +653,7 @@
             "type": "integer"
           },
           "recipes": {
-            "description": "The result rows.",
+            "description": "The results, one per document.",
             "items": {
               "$ref": "#/components/schemas/RecipeSummary"
             },
@@ -12545,11 +12545,11 @@
     },
     "/api/v1/recipes": {
       "get": {
-        "description": "Shares the query budget with search, per client address (see\n[`crate::limits`]).\n\nPublic unless `CRISP_READ_ACCESS=accounts`, which asks for a session.",
+        "description": "Each document is listed once, by its latest revision; a book by its first\nrecipe.\n\nShares the query budget with search, per client address (see\n[`crate::limits`]).\n\nPublic unless `CRISP_READ_ACCESS=accounts`, which asks for a session.",
         "operationId": "browse",
         "parameters": [
           {
-            "description": "How many recipes to return (default 50).",
+            "description": "How many documents to return (default 50).",
             "in": "query",
             "name": "limit",
             "required": false,
@@ -12561,7 +12561,7 @@
             }
           },
           {
-            "description": "How many recipes to skip (default 0, at most 10 000).",
+            "description": "How many documents to skip (default 0, at most 10 000).",
             "in": "query",
             "name": "offset",
             "required": false,
@@ -12839,7 +12839,7 @@
           },
           {}
         ],
-        "summary": "Lists indexed recipes, newest first."
+        "summary": "Lists published recipes, newest first."
       }
     },
     "/api/v1/reports": {
@@ -13402,7 +13402,7 @@
     },
     "/api/v1/search": {
       "get": {
-        "description": "Shares the query budget with browse, per client address (see\n[`crate::limits`]).\n\nPublic unless `CRISP_READ_ACCESS=accounts`, which asks for a session.",
+        "description": "Only the latest revision of each document is searched, and each document\nis one result; a book is listed by its first matching recipe.\n\nShares the query budget with browse, per client address (see\n[`crate::limits`]).\n\nPublic unless `CRISP_READ_ACCESS=accounts`, which asks for a session.",
         "operationId": "search",
         "parameters": [
           {
@@ -13469,7 +13469,7 @@
             }
           },
           {
-            "description": "How many recipes to return (default 50).",
+            "description": "How many documents to return (default 50).",
             "in": "query",
             "name": "limit",
             "required": false,
@@ -13481,7 +13481,7 @@
             }
           },
           {
-            "description": "How many recipes to skip (default 0, at most 10 000).",
+            "description": "How many documents to skip (default 0, at most 10 000).",
             "in": "query",
             "name": "offset",
             "required": false,
