@@ -81,12 +81,7 @@ impl Config {
     /// only for `localhost`, `127.0.0.1`, and `[::1]`).
     pub fn from_env() -> Result<Self, ConfigError> {
         let set = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
-        // Shells set HOSTNAME without exporting it, so ask the system too.
-        let system = |name: &str| {
-            let host = std::fs::read_to_string("/etc/hostname").ok();
-            host.filter(|h| name == "HOSTNAME" && !h.trim().is_empty())
-        };
-        Self::from_lookup(|name| set(name).or_else(|| system(name)))
+        Self::from_lookup(|name| set(name).or_else(|| from_system(name)))
     }
 
     /// Reads the configuration through `lookup`, which returns a variable's
@@ -187,6 +182,16 @@ fn is_loopback(host: &url::Host<&str>) -> bool {
         url::Host::Ipv4(ip) => *ip == std::net::Ipv4Addr::LOCALHOST,
         url::Host::Ipv6(ip) => *ip == std::net::Ipv6Addr::LOCALHOST,
     }
+}
+
+/// `HOSTNAME` as the system knows it: shells set the variable without
+/// exporting it, and some systems do not set it at all.
+fn from_system(name: &str) -> Option<String> {
+    if name != "HOSTNAME" {
+        return None;
+    }
+    let host = gethostname::gethostname().into_string().ok()?;
+    Some(host).filter(|host| !host.trim().is_empty())
 }
 
 /// Reads the device key's path, `device.key` beside the default library
@@ -305,6 +310,13 @@ mod tests {
         assert_eq!(bare.device.key_file, None);
         let long = config(&[("HOME", "/h"), ("CRISP_DEVICE_NAME", &"x".repeat(65))]);
         assert_eq!(long.expect("config").device.name.len(), 64);
+    }
+
+    #[test]
+    fn the_system_is_asked_for_the_hostname_alone() {
+        let host = gethostname::gethostname().into_string().expect("UTF-8");
+        assert_eq!(from_system("HOSTNAME"), Some(host));
+        assert_eq!(from_system("CRISP_DEVICE_NAME"), None);
     }
 
     fn server_url(url: &str) -> Result<Config, ConfigError> {
