@@ -102,6 +102,39 @@ image-web:
 image-web-check:
     CONTAINER_ENGINE={{container_engine}} scripts/check-web-image.sh crisp-web
 
+# Builds an image of the context itself from a scratch tree with planted files,
+# so nothing is written to the checkout and no real secret is needed.
+# Check that .dockerignore keeps secrets and build output out of the context
+image-context-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    plant() {
+        for path in "$@"; do
+            mkdir -p "$work/context/$(dirname "$path")"
+            echo planted > "$work/context/$path"
+        done
+    }
+    sent=(Cargo.toml client/src/main.tsx core/src/lib.rs server/src/main.rs
+        spec/openapi.json wasm/src/lib.rs)
+    plant "${sent[@]}"
+    # At the root, where only named paths are sent.
+    plant .env .git/config identity.crispkey target/debug/crisp-server \
+        deploy/secret.yaml mcp/src/main.rs spec/README.md
+    # Inside the directories that are sent.
+    plant server/.env server/.env.local client/.env client/.env.production \
+        core/identity.crispkey server/config/tls.key server/config/tls.pem \
+        core/target/debug/x wasm/mutants.out/log server/mutants.out.old/log \
+        client/node_modules/x/index.js client/.stryker-tmp/x client/dist/index.html \
+        client/public/crisp-wasm/crisp.js client/reports/x client/coverage/x \
+        client/playwright-report/x client/blob-report/x client/test-results/x
+    cp .dockerignore "$work/context/"
+    printf 'FROM scratch\nCOPY . /\n' > "$work/Dockerfile"
+    {{container_engine}} build -q -o "type=local,dest=$work/out" -f "$work/Dockerfile" "$work/context"
+    diff <(printf '%s\n' "${sent[@]}" | sort) <(cd "$work/out" && find . -type f | sed 's|^\./||' | sort)
+    echo "The build context holds only what .dockerignore names."
+
 # --- Generated artifacts ---
 
 # Regenerate spec/openapi.json from the server's routes
