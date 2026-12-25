@@ -119,6 +119,10 @@ describe("TimersProvider + TimerDock", () => {
     expect(document.querySelector('[aria-live="assertive"]')).not.toBeNull();
   });
 
+  test("loading alone writes nothing back", () => {
+    expect(saved).toEqual([]);
+  });
+
   test("starting a timer primes the alarm and shows a countdown", async () => {
     await act(async () => {
       timersApi().start({
