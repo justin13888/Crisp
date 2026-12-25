@@ -3,8 +3,10 @@ import { openDB } from "idb";
 import { startTimer } from "../timers";
 import {
   type BundleRecord,
+  type CrispDB,
   type CrispStore,
   cookKey,
+  createRepositories,
   DB_VERSION,
   openStore,
 } from "./index";
@@ -206,6 +208,26 @@ describe("timers", () => {
     expect((await timers.all()).map((t) => t.id)).toEqual(["b"]);
     await timers.delete("b");
     expect(await timers.all()).toEqual([]);
+  });
+
+  test("replaceAll commits before yielding, so a closing page keeps it", async () => {
+    const { db } = await fresh();
+    const { timer } = startTimer(
+      [],
+      { id: "a", label: "a", context: { title: "Stew" }, durationMs: 1000 },
+      0,
+    );
+    // Hands out one transaction the test can probe from outside.
+    const tx = db.transaction("timers", "readwrite");
+    const { timers } = createRepositories({
+      transaction: () => tx,
+    } as unknown as CrispDB);
+
+    const saving = timers.replaceAll([timer]);
+    // Already committed: the transaction takes no further requests.
+    expect(() => tx.store.delete("a")).toThrow();
+    await saving;
+    expect(await db.getAll("timers")).toEqual([timer]);
   });
 });
 

@@ -137,10 +137,15 @@ export function createRepositories(db: CrispDB): CrispStore {
         await db.delete("timers", id);
       },
       replaceAll: async (timers) => {
+        // Queue every request and commit without waiting in between: a page
+        // that goes away mid-transaction loses it, so leave no round trips.
         const tx = db.transaction("timers", "readwrite");
-        await tx.store.clear();
-        for (const timer of timers) await tx.store.put(timer);
-        await tx.done;
+        const requests = [
+          tx.store.clear(),
+          ...timers.map((timer) => tx.store.put(timer)),
+        ];
+        tx.commit();
+        await Promise.all([...requests, tx.done]);
         log.trace("timers.replace", { count: timers.length });
       },
     },
