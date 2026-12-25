@@ -2,6 +2,7 @@ import { useState } from "react";
 import { LITERAL_VALUES, Trans, useTranslation } from "../../i18n";
 import { errorMessage } from "../../lib/crisp";
 import { useIdentity } from "../../lib/identity";
+import { markAccountDeleted } from "../../lib/library";
 import { createLogger } from "../../lib/log";
 import { deleteAccountFailureMessage } from "../../lib/serverAccount";
 import { useServer } from "../../lib/servers";
@@ -31,6 +32,7 @@ export function AccountDeletion({ username }: { username: string }) {
     setError(null);
     try {
       await server.deleteAccount();
+      await markAccountDeleted(server.url, username);
     } catch (cause: unknown) {
       log.warn("delete.failed", { error: errorMessage(cause) });
       setError(deleteAccountFailureMessage(cause, oidc));

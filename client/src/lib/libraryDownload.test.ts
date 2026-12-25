@@ -48,6 +48,7 @@ const {
   addDownload,
   addFile,
   heldCopies,
+  markAccountDeleted,
   markPublished,
   markUnpublished,
   publications,
@@ -157,6 +158,47 @@ describe("addDownload", () => {
     await markPublished("rcp1a", "https://a.example", "ada");
     await markUnpublished("rcp1a", "https://a.example", "ada");
     expect((await addDownload(DOWNLOADED)).kind).toBe("unpublished");
+  });
+
+  test("a revision withdrawn from its only server is asked about, though an older one is elsewhere", async () => {
+    await addFile(BYTES);
+    await markPublished("rcp1a", "https://b.example", "ada");
+    next("rev1b");
+    await addFile(BYTES);
+    await markPublished("rcp1a", "https://a.example", "ada");
+    await markUnpublished("rcp1a", "https://a.example", "ada");
+    expect(await held()).toMatchObject({
+      published: true,
+      revisionPublished: false,
+    });
+    next("rev1c");
+    expect((await addDownload(DOWNLOADED)).kind).toBe("unpublished");
+  });
+
+  test("removing only the held revision is asked about; removing another is not", async () => {
+    await addFile(BYTES);
+    await markPublished("rcp1a", "https://a.example", "ada");
+    await markUnpublished("rcp1a", "https://a.example", "ada", "rev1z");
+    expect((await held())?.revisionPublished).toBe(true);
+    await markUnpublished("rcp1a", "https://a.example", "ada", "rev1a");
+    const record = await held();
+    expect(record).toMatchObject({ published: true, revisionPublished: false });
+    expect(publications(record?.publishedTo)).toHaveLength(1);
+    expect((await addDownload(DOWNLOADED)).kind).toBe("unpublished");
+  });
+
+  test("deleting an account withdraws only what it published", async () => {
+    await addFile(BYTES);
+    await markPublished("rcp1a", "https://a.example", "ada");
+    await markAccountDeleted("https://a.example", "bob");
+    await markAccountDeleted("https://b.example", "ada");
+    expect((await held())?.revisionPublished).toBe(true);
+    await markAccountDeleted("https://a.example", "ada");
+    expect(await held()).toMatchObject({
+      published: false,
+      publishedTo: [],
+      revisionPublished: false,
+    });
   });
 
   test("publishing an edit to the same server marks the edit published", async () => {

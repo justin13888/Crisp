@@ -47,7 +47,7 @@ export interface BundleRecord {
   publishedTo?: unknown;
   /**
    * Whether the file held here, rather than some other revision of its
-   * document, is known to have been published. Absent when it is not known.
+   * document, is known to be published. A withdrawal from a server clears it.
    */
   revisionPublished?: boolean;
   /** When the bundle entered the library (epoch ms). */

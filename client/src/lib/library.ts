@@ -276,10 +276,7 @@ export function publications(value: unknown): Publication[] {
   );
 }
 
-/**
- * Whether a record's stored `publishedTo` says this device published the
- * document to `url` as `username`.
- */
+/** Whether `publishedTo` says this device published to `url` as `username`. */
 export function publishedHere(
   publishedTo: unknown,
   url: string,
@@ -290,10 +287,7 @@ export function publishedHere(
   );
 }
 
-/**
- * Records that this device published the held copy of `docId` to `url` as
- * `username`.
- */
+/** Records that this device published the held copy to `url` as `username`. */
 export async function markPublished(
   docId: string,
   url: string,
@@ -316,30 +310,43 @@ export async function markPublished(
 }
 
 /**
- * Records that `url` no longer offers what `username` published of a
- * document. The document stays published while this device published it
- * elsewhere too. The local copy and its bytes stay exactly as they were.
+ * Records that `url` no longer offers `revision` of what `username` published
+ * of a document, or any of it for `null`. Only a full removal drops the
+ * publication. Another server may hold only an older revision, so a held copy
+ * that was withdrawn is no longer known to be published. Its bytes stay.
  */
 export async function markUnpublished(
   docId: string,
   url: string,
   username: string,
+  revision: string | null = null,
 ): Promise<void> {
   const store = await getStore();
   const record = await store.bundles.get(docId);
   if (!record) return;
   const remaining = publications(record.publishedTo).filter(
-    (p) => p.url !== url || p.username !== username,
+    (p) => revision !== null || p.url !== url || p.username !== username,
   );
+  const withdrawn = revision === null || revision === record.revision;
   await store.bundles.put({
     ...record,
     published: remaining.length > 0,
     publishedTo: remaining,
-    revisionPublished:
-      remaining.length > 0 && record.revisionPublished === true,
+    revisionPublished: !withdrawn && record.revisionPublished === true,
     updatedAt: Date.now(),
   });
-  log.info("unpublished", { docId, url, username });
+  log.info("unpublished", { docId, url, username, revision, withdrawn });
+}
+
+/** Records that `username`'s account on `url` and all it published are gone. */
+export async function markAccountDeleted(
+  url: string,
+  username: string,
+): Promise<void> {
+  for (const record of await (await getStore()).bundles.all()) {
+    if (!publishedHere(record.publishedTo, url, username)) continue;
+    await markUnpublished(record.docId, url, username);
+  }
 }
 
 /** Puts a removed file back. */
