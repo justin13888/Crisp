@@ -1,0 +1,23 @@
+[package]
+name = "crisp-smoke"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Drives a running Crisp stack as a cook, an outsider, and an agent would (`just smoke`)."
+publish = false
+
+[dependencies]
+crisp-core.workspace = true
+# The generated API client (`crisp_mcp::api`), which the web app's engine has
+# a twin of. The agent itself is the built `crisp-mcp` binary.
+crisp-mcp = { path = "../../mcp" }
+color-eyre.workspace = true
+eyre.workspace = true
+hex = "0.4"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+rmcp = { version = "3.11.0", features = ["client", "transport-child-process"] }
+secrecy = "0.10.3"
+serde_json.workspace = true
+tempfile = "3"
+tokio.workspace = true
+url = "2.5.8"

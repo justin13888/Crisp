@@ -1045,6 +1045,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "crisp-smoke"
+version = "0.1.0"
+dependencies = [
+ "color-eyre",
+ "crisp-core",
+ "crisp-mcp",
+ "eyre",
+ "hex",
+ "reqwest",
+ "rmcp",
+ "secrecy",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "crisp-wasm"
 version = "0.1.0"
 dependencies = [

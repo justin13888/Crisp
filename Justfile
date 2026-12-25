@@ -65,7 +65,8 @@ mutants base="origin/master" *args="":
         echo "No Rust changes since {{base}}: nothing to mutate."
         exit 0
     fi
-    cargo mutants --workspace --in-diff "$diff" {{args}}
+    # crisp-smoke is itself a test, which only `just smoke` runs.
+    cargo mutants --workspace --exclude 'tools/smoke/**' --in-diff "$diff" {{args}}
 
 # Build the client engine (crisp-wasm) and its TypeScript declarations.
 # Needs `rustup target add wasm32-unknown-unknown` and wasm-bindgen-cli at the
@@ -142,6 +143,17 @@ image-context-check:
 # Render and validate every supported combination of the manifests
 manifests-check *overlays="":
     CONTAINER_ENGINE={{container_engine}} python3 -B scripts/check_manifests.py {{overlays}}
+
+# --- The whole stack ---
+
+# Both images, PostgreSQL, a mock OIDC provider, and the real crisp-mcp, on
+# loopback only and removed afterwards (scripts/smoke.sh).
+# Build the images, run the whole stack, and drive it as its users would
+smoke: image-server image-web smoke-run
+
+# The same with the images there are
+smoke-run:
+    CONTAINER_ENGINE={{container_engine}} scripts/smoke.sh
 
 # --- Generated artifacts ---
 

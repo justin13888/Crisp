@@ -230,6 +230,45 @@ jobs:
       - name: Check the web image
         if: matrix.image == 'web'
         run: just image-web-check
+      - name: Save the image for the smoke test
+        env:
+          IMAGE: crisp-${{ matrix.image }}
+        run: docker save "$IMAGE" | gzip > "$IMAGE.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.image }}
+          path: crisp-${{ matrix.image }}.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+
+  # `just smoke` with the images the job above built.
+  smoke:
+    name: Full-stack smoke test
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CONTAINER_ENGINE: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: just
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          path: images
+          merge-multiple: true
+      - name: Load the images
+        run: for image in images/*.tar.gz; do docker load --input "$image"; done
+      - name: Smoke test
+        run: just smoke-run
 
   client-mutants:
     name: Mutation testing (changed client)

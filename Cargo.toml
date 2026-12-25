@@ -1,6 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["core", "server", "wasm", "mcp", "tools/ingredients"]
+# `tools/*` rather than each name: the image builds copy only the manifests they
+# need (server/Dockerfile, client/Dockerfile), and a pattern may match less there.
+# crisp-smoke must therefore add no dependency that no other member has, or their
+# `--locked` builds would find Cargo.lock out of date.
+members = ["core", "server", "wasm", "mcp", "tools/*"]
 
 [workspace.package]
 version = "0.1.0"
