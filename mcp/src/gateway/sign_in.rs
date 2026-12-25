@@ -150,13 +150,24 @@ impl HttpGateway {
         SignInState { pending, problem }
     }
 
+    /// The approval this machine waits for, if any. A session at hand is
+    /// tried first, since the server may have ended it: the device removed,
+    /// its approval lapsed, or the account suspended.
     async fn checked(&self) -> Result<Option<PendingApproval>, GatewayError> {
         if !self.needs_device().await? {
             return Ok(None);
         }
         let mut session = self.session.lock().await;
-        if session.is_some() {
-            return Ok(None);
+        if let Some(client) = session.as_ref() {
+            let started = Instant::now();
+            match client.sessions().await {
+                Ok(_) => return Ok(None),
+                Err(e) if e.status().map(|s| s.as_u16()) == Some(401) => {
+                    debug!("the session was refused; signing in again");
+                    *session = None;
+                }
+                Err(e) => return Err(self.failure("checking the session", started, &e)),
+            }
         }
         match self.sign_in().await? {
             SignIn::Open(client) => {

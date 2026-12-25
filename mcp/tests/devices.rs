@@ -8,7 +8,7 @@ mod common;
 use std::path::Path;
 use std::sync::Arc;
 
-use common::{MockStorage, now, platform, signed_profile, test_config};
+use common::{Fault, MockStorage, now, platform, signed_profile, test_config};
 use crisp_core::model::primitives::Timestamp;
 use crisp_core::sign::SecretKeySet;
 use crisp_mcp::api::{self, types};
@@ -21,7 +21,9 @@ use crisp_mcp::signer::Signer;
 use crisp_mcp::tools::Authoring;
 use crisp_server::config::{Config, ReadAccess};
 use crisp_server::state::App;
-use crisp_server::storage::{LinkedSubject, Storage, session_digest};
+use crisp_server::storage::{
+    LinkedSubject, Moderation as _, NewSuspension, Storage, session_digest,
+};
 use kynos::server::Server;
 
 const ISSUER: &str = "https://id.example";
@@ -240,6 +242,58 @@ async fn a_lapsed_approval_asks_its_owner_to_sign_in() {
     let status = tools.status().await;
     assert_eq!(status.pending_approval, None);
     assert_eq!(status.server_problem, Some(refused));
+}
+
+#[tokio::test]
+async fn the_status_notices_a_session_the_server_ended() {
+    let (storage, url) = provider_server().await;
+    let dir = tempfile::tempdir().expect("tempdir");
+    let tools = tools(&url, dir.path());
+    let first = tools.status().await.pending_approval.expect("pending");
+    approve(&url, &first).await;
+    let good = tools.status().await;
+    assert_eq!((good.pending_approval, good.server_problem), (None, None));
+    assert_eq!(sessions(&storage), 2, "signed in");
+    tools.status().await;
+    assert_eq!(sessions(&storage), 2, "a session that works is kept");
+
+    // Only a refusal ends the session at hand.
+    storage.inject("sessions_for", Fault::Db);
+    let problem = tools.status().await.server_problem.expect("a failure");
+    assert!(problem.starts_with("checking the session: "), "{problem}");
+    storage.heal();
+    assert_eq!(tools.status().await.server_problem, None);
+    assert_eq!(sessions(&storage), 2);
+
+    // The approval lapses, then counts again.
+    let signed_in = |at| storage.inner.lock().expect("storage").oidc.identities[0].2 = at;
+    signed_in(0);
+    let problem = tools.status().await.server_problem.expect("lapsed");
+    assert!(problem.contains("renews the approval"), "{problem}");
+    signed_in(now());
+    assert_eq!(tools.status().await.server_problem, None);
+
+    // The device is removed: the status has the new code at once.
+    let removed = web_app(&url).remove_device(first.fingerprint).await;
+    removed.expect("removes");
+    let status = tools.status().await;
+    assert_eq!(status.server_problem, None);
+    let second = status.pending_approval.expect("a stranger again");
+    assert_ne!(second.code, first.code);
+    approve(&url, &second).await;
+    assert_eq!(tools.status().await.pending_approval, None);
+
+    // The account is suspended.
+    let suspension = NewSuspension {
+        usr_id: cook().user_id().expect("uid").0,
+        reason: "spam".into(),
+        actor: "usr1admin".into(),
+        at: now(),
+        take_down_all: false,
+    };
+    storage.suspend(suspension).await.expect("suspends");
+    let problem = tools.status().await.server_problem.expect("suspended");
+    assert!(problem.contains("suspended"), "{problem}");
 }
 
 #[tokio::test]
