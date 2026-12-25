@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   type BrowseFilters,
+  downloadRevision,
   EMPTY_FILTERS,
   type FacetKind,
   facetCount,
@@ -157,7 +158,8 @@ export function Browse() {
 
   /** Saves or updates; `agreed` names the unpublished copy it may replace. */
   const save = async (recipe: RemoteRecipe, agreed: number | null = null) => {
-    const { doc_id: docId, revision } = recipe;
+    const docId = recipe.doc_id;
+    const revision = downloadRevision(recipe);
     const show = (state?: SaveState) =>
       setSaves(({ [docId]: _, ...rest }) =>
         state ? { ...rest, [docId]: state } : rest,
@@ -176,7 +178,11 @@ export function Browse() {
       }
       const { summary } = result.entry;
       setLocal((held) => new Map(held).set(summary.doc_id, heldCopy(summary)));
-      log.info("saved", { docId, revision });
+      log.info("saved", {
+        docId,
+        requested: revision ?? "latest",
+        listed: recipe.revision,
+      });
     } catch (cause: unknown) {
       log.warn("save.failed", { docId, error: errorMessage(cause) });
       show({ kind: "failed", reason: errorMessage(cause) });
