@@ -3,8 +3,6 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import type { Alarm, AlarmInfo } from "../lib/alarm";
 import { startTimer, type Timer } from "../lib/timers";
 
-// React DOM decides whether a DOM exists when it is first imported, so the
-// DOM is registered before the dynamic imports below.
 GlobalRegistrator.register({ url: "http://localhost/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -123,7 +121,23 @@ describe("TimersProvider + TimerDock", () => {
     expect(saved).toEqual([]);
   });
 
+  test("a change renders without act, whichever test file ran before", async () => {
+    // React DOM is shared by all test files: see test/setup.ts.
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+    try {
+      const input = { context: { title: "Tea" }, durationMs: MIN };
+      timersApi().start({ ...input, id: "tea", label: "Tea" });
+      await Promise.resolve();
+      expect(rows()).toEqual(["tea"]);
+    } finally {
+      Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    }
+    await act(async () => timersApi().dismiss("tea"));
+    expect(rows()).toEqual([]);
+  });
+
   test("starting a timer primes the alarm and shows a countdown", async () => {
+    const primed = fake.primed();
     await act(async () => {
       timersApi().start({
         id: "pasta",
@@ -132,7 +146,7 @@ describe("TimersProvider + TimerDock", () => {
         durationMs: 9 * MIN,
       });
     });
-    expect(fake.primed()).toBe(1);
+    expect(fake.primed()).toBe(primed + 1);
     expect(rows()).toEqual(["pasta"]);
     expect(document.querySelector('[role="timer"]')?.textContent).toBe("09:00");
     const link = document.querySelector(".timer__context a");
@@ -224,6 +238,14 @@ describe("TimersProvider + TimerDock", () => {
     expect(rows()).toEqual(["eggs", "pasta", "sauce"]);
   });
 
+  test("a change is saved at once, before anything renders", async () => {
+    await act(async () => {
+      timersApi().pause("sauce");
+      expect(saved.at(-1)?.find((t) => t.id === "sauce")?.state).toBe("paused");
+      timersApi().resume("sauce");
+    });
+  });
+
   test("a timer started while saved ones load is saved with them", async () => {
     let finishLoading: (timers: Timer[]) => void = () => {};
     const loading = new Promise<Timer[]>((resolve) => {
@@ -265,6 +287,40 @@ describe("TimersProvider + TimerDock", () => {
     expect(writes).toEqual([["stored", "early"]]);
 
     await act(async () => early.unmount());
+    api = mounted;
+  });
+
+  test("changes are still saved after loading fails", async () => {
+    const writes: string[][] = [];
+    const persistence = {
+      load: () => Promise.reject(new Error("storage unavailable")),
+      save: async (timers: readonly Timer[]) => {
+        writes.push(timers.map((t) => t.id));
+      },
+    };
+    const mounted = api;
+    const failed = createRoot(document.createElement("div"));
+    await act(async () => {
+      failed.render(
+        <TimersProvider
+          clock={clock}
+          alarm={fakeAlarm().alarm}
+          persistence={persistence}
+        >
+          <Probe />
+        </TimersProvider>,
+      );
+    });
+    expect(timersApi().ready).toBe(true);
+    expect(writes).toEqual([]);
+
+    const input = { context: { title: "Stew" }, durationMs: MIN };
+    await act(async () => {
+      timersApi().start({ ...input, id: "stew", label: "Stew" });
+    });
+    expect(writes).toEqual([["stew"]]);
+
+    await act(async () => failed.unmount());
     api = mounted;
   });
 

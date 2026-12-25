@@ -5,8 +5,6 @@ import type { EditorContextValue } from "./context";
 import type { LinkedName } from "./IngredientLink";
 import type { FormState } from "./model";
 
-// React DOM decides whether a DOM exists when it is first imported, so the
-// DOM is registered before the dynamic imports below.
 GlobalRegistrator.register({ url: "http://localhost/" });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 afterAll(() => GlobalRegistrator.unregister());
