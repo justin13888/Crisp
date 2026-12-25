@@ -1,0 +1,16 @@
+# A Gateway of Crisp's own, for a cluster that has none to share. List it after
+# ../gateway-api, whose route it attaches to itself. An overlay sets the host
+# and `gatewayClassName` (Envoy Gateway's here).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+namespace: crisp
+resources:
+  - gateway.yaml
+patches:
+  - target: { kind: HTTPRoute, name: crisp }
+    patch: |
+      - op: replace
+        path: /spec/parentRefs
+        value:
+          - name: crisp
+            sectionName: https

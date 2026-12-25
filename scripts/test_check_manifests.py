@@ -203,17 +203,24 @@ class Violations(unittest.TestCase):
 class Combinations(unittest.TestCase):
     def test_each_choice_is_combined_with_every_other(self) -> None:
         combinations = list(gate.combinations())
-        self.assertEqual(len(combinations), 12)
-        self.assertEqual(len(set(combinations)), 12)
+        self.assertEqual(len(combinations), 16)
+        self.assertEqual(len(set(combinations)), 16)
         self.assertIn((), combinations)
         self.assertIn(("cloudnative-pg", "gateway-api", "pod-monitor"), combinations)
         for combination in combinations:
             self.assertFalse({"ingress-traefik", "gateway-api"} <= set(combination))
+            # The Gateway patches the route, so it must come after it.
+            if "gateway" in combination:
+                self.assertLess(combination.index("gateway-api"), combination.index("gateway"))
 
     def test_no_component_is_left_out(self) -> None:
         named = {name for combination in gate.combinations() for name in combination}
         present = {path.name for path in (gate.REPO_ROOT / "deploy/components").iterdir()}
         self.assertEqual(named, present)
+
+    def test_no_example_is_left_out(self) -> None:
+        overlays = (gate.REPO_ROOT / "deploy/overlays").glob("example*")
+        self.assertEqual(set(gate.EXAMPLES), {f"overlays/{path.name}" for path in overlays})
 
 
 if __name__ == "__main__":

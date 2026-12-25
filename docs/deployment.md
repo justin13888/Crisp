@@ -272,7 +272,12 @@ authorization code flow with PKCE, and give it:
 | Redirect URL | `https://crisp.example.com/api/v1/auth/oidc/callback`, also in `CRISP_OIDC_REDIRECT_URL` |
 | Back-channel logout URL | `https://crisp.example.com/api/v1/auth/oidc/backchannel-logout` |
 | Client authentication | `client_secret_basic` or `client_secret_post` |
-| ID and logout token signatures | EdDSA (Ed25519), ECDSA, RSA, or ML-DSA-65 (RFC 9964) |
+| ID and logout token signatures | RS256, PS256, ES256, EdDSA (Ed25519), or ML-DSA-65 (RFC 9964) |
+
+A provider that enforces FAPI 2.0 for this client is not supported yet: Crisp
+authenticates with a client secret and sends no pushed authorization request.
+Without back-channel logout at the provider, leave that URL out: a logout there
+then ends no Crisp session, and each lasts until it expires.
 
 For Zitadel, the [walkthrough](#a-private-server-step-by-step) has each step.
 Then set `CRISP_OIDC_ISSUER`, exactly as the provider's discovery document
@@ -316,7 +321,11 @@ What to expect:
 
 This sets up a server that only people in your own identity provider can use:
 one hostname, Traefik, CloudNativePG, and [Zitadel](https://zitadel.com). Any
-OpenID Connect provider works; only step 2 is Zitadel's. The examples use
+OpenID Connect provider works; only step 2 is Zitadel's, and
+[Private servers](#private-servers) lists what another one needs. Any gateway
+works too: for a Gateway API one and a database of your own, copy
+`overlays/example-gateway` in step 1 instead, and see
+[Your own gateway](#your-own-gateway) for anything else. The examples use
 `crisp.example.com` for Crisp and `id.example.com` for Zitadel. You need the
 [prerequisites](#cluster-prerequisites) and a private bucket for backups.
 
@@ -475,15 +484,50 @@ renders by itself:
 | [`deploy/base`](../deploy/base/) | The `crisp` namespace, and for `crisp-server` and `crisp-web` each a Deployment, a ClusterIP Service, and a NetworkPolicy that admits nothing. Private by default |
 | [`components/cloudnative-pg`](../deploy/components/cloudnative-pg/) | A PostgreSQL cluster with WAL archiving and a daily backup to object storage. Leave it out to use another database, named by `CRISP_DATABASE_URL` in the Secret |
 | [`components/ingress-traefik`](../deploy/components/ingress-traefik/) | An Ingress on one hostname, `/api` to the server and the rest to the web app, with HSTS, a body cap, and TLS 1.3 only, X25519MLKEM768 preferred |
-| [`components/gateway-api`](../deploy/components/gateway-api/) | The same routes as a Gateway and an HTTPRoute |
+| [`components/gateway-api`](../deploy/components/gateway-api/) | The same routes as an HTTPRoute, attached to a Gateway you already have |
+| [`components/gateway`](../deploy/components/gateway/) | A Gateway for that route, where there is none to share |
 | [`components/pod-monitor`](../deploy/components/pod-monitor/) | A PodMonitor for the Prometheus Operator, and the one policy that opens the metrics port, to the `monitoring` namespace |
 | [`overlays/example`](../deploy/overlays/example/) | Base, CloudNativePG, and Traefik joined on one hostname |
+| [`overlays/example-gateway`](../deploy/overlays/example-gateway/) | Base and `gateway-api` on your Gateway, with a PostgreSQL of your own |
 
-Copy the example overlay rather than editing the tree, so an upgrade does not
+Copy an example overlay rather than editing the tree, so an upgrade does not
 conflict with your values. Each component's `kustomization.yaml` says what it
 needs installed and what to patch. `just manifests-check` renders every
 combination and checks it against the Kubernetes and CRD schemas; name your
 overlay (`just manifests-check deploy/overlays/mine`) to check it too.
+
+**From a repository of your own**, such as the one Flux or Argo CD reads, name
+the tree by release instead of copying it. Pin `ref` to the same release as the
+images, and change the two together:
+
+```yaml
+resources:
+  - https://github.com/justin13888/Crisp//deploy/base?ref=<release tag>
+components:
+  - https://github.com/justin13888/Crisp//deploy/components/gateway-api?ref=<release tag>
+```
+
+Flux builds this from a `Kustomization` whose `path` is your overlay, unless its
+controller runs with `--no-remote-bases`.
+
+### Your own gateway
+
+`deploy/base` contains no gateway, so any that meets these terms works. Leave
+both ingress components out, and add to your overlay:
+
+- a route on one hostname that sends `/api` to the Service `crisp-server` and
+  everything else to `crisp-web`, both on port 80, as plaintext HTTP/1.1, with
+  the path unchanged;
+- a NetworkPolicy that admits the gateway's pods to the `http` port of both
+  apps, because the base admits nobody. Copy
+  [the one here](../deploy/components/gateway-api/network-policy.yaml) and
+  change the namespace.
+
+The gateway must offer TLS 1.3, which [`crisp-mcp`](mcp.md#configure) requires,
+write the client's address into `X-Forwarded-For` itself, and accept request
+bodies a little over 16 MiB.
+
+### Images and first apply
 
 **The images** are published for each release as
 `ghcr.io/justin13888/crisp-server` and `ghcr.io/justin13888/crisp-web`, and the
