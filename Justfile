@@ -37,7 +37,7 @@ test:
 file-size:
     python3 -B scripts/check-file-size.py
 
-# Test the file-size gate itself
+# Test the file-size and manifest gates themselves
 file-size-test:
     python3 -B -m unittest discover -s scripts
 
@@ -134,6 +134,14 @@ image-context-check:
     {{container_engine}} build -q -o "type=local,dest=$work/out" -f "$work/Dockerfile" "$work/context"
     diff <(printf '%s\n' "${sent[@]}" | sort) <(cd "$work/out" && find . -type f | sed 's|^\./||' | sort)
     echo "The build context holds only what .dockerignore names."
+
+# --- Kubernetes manifests (deploy/) ---
+
+# Needs only the container engine and network access, for the schemas. Name
+# overlays of your own to check them too (`just manifests-check deploy/overlays/mine`).
+# Render and validate every supported combination of the manifests
+manifests-check *overlays="":
+    CONTAINER_ENGINE={{container_engine}} python3 -B scripts/check_manifests.py {{overlays}}
 
 # --- Generated artifacts ---
 

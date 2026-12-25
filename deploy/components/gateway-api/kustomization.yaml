@@ -1,0 +1,13 @@
+# One hostname through a Gateway API implementation: /api to crisp-server,
+# everything else to crisp-web. An overlay sets the host and the
+# implementation: `gatewayClassName`, and in the NetworkPolicy the namespace
+# its data plane runs in. The values here are Envoy Gateway's.
+#
+# Gateway API has no portable setting for the TLS version, the key exchange, or
+# a body-size limit: set them with the implementation's own policy resource.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+namespace: crisp
+resources:
+  - gateway.yaml
+  - network-policy.yaml

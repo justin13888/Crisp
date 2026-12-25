@@ -1,0 +1,17 @@
+# PostgreSQL run by CloudNativePG, with WAL archiving and a daily base backup
+# to object storage. Needs the CloudNativePG operator and its Barman Cloud
+# plugin in the `cnpg-system` namespace, and a Secret `crisp-backup` with
+# ACCESS_KEY_ID and ACCESS_SECRET_KEY. An overlay sets the bucket.
+#
+# The server takes its database URL from the Secret the operator writes, so the
+# `crisp-server` Secret needs no CRISP_DATABASE_URL. Without this component it
+# does, and the database is any PostgreSQL 17 the pods can reach.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+namespace: crisp
+resources:
+  - cluster.yaml
+  - backup.yaml
+  - network-policy.yaml
+patches:
+  - path: server-database.yaml

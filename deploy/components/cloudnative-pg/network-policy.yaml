@@ -1,0 +1,27 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: crisp-db
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: crisp-db
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: crisp-server
+      ports:
+        - port: 5432
+    # Replication between the instances, and the operator's status checks.
+    - from:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: crisp-db
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cnpg-system   # the operator's namespace
+      ports:
+        - port: 5432
+        - port: 8000

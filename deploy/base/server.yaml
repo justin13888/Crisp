@@ -1,0 +1,80 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: crisp-server
+spec:
+  replicas: 2                # any count; docs/deployment.md, "Scaling"
+  strategy:
+    type: RollingUpdate      # needs additive migrations; see "Migrations"
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: crisp-server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: crisp-server
+    spec:
+      automountServiceAccountToken: false
+      # The server drains in-flight requests for up to 20 s after SIGTERM.
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: server
+          image: ghcr.io/justin13888/crisp-server
+          envFrom:
+            - secretRef:
+                name: crisp-server
+            - configMapRef:
+                name: crisp-server
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: metrics
+              containerPort: 9464
+          # Boot applies pending migrations before it binds, so give it time.
+          startupProbe:
+            httpGet: { path: /api/v1/health, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          # Liveness never touches PostgreSQL, so a database outage does not
+          # restart the pod; readiness takes it out of the Service instead.
+          livenessProbe:
+            httpGet: { path: /api/v1/health, port: http }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /api/v1/ready, port: http }
+            periodSeconds: 5
+          lifecycle:
+            # Keeps serving while the endpoint removal reaches the ingress
+            # (the sleep action needs Kubernetes 1.30 or later).
+            preStop:
+              sleep: { seconds: 5 }
+          resources:
+            requests: { cpu: "1", memory: 512Mi }
+            limits: { memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: crisp-server
+spec:
+  type: ClusterIP            # never NodePort or LoadBalancer
+  selector:
+    app.kubernetes.io/name: crisp-server
+  ports:
+    - name: http             # the API only; metrics are never on this Service
+      port: 80
+      targetPort: http
+      appProtocol: http      # plaintext HTTP/1.1, never h2c or TLS

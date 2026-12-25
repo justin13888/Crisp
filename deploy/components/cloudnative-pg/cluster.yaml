@@ -1,0 +1,22 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: crisp-db
+spec:
+  # A primary and a standby, so a node can be drained. Backups are separate.
+  instances: 2
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.12-minimal-trixie
+  bootstrap:
+    initdb:
+      database: crisp
+      owner: crisp
+  storage:
+    size: 10Gi
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 1Gi }
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: crisp-backup

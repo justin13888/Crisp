@@ -1,0 +1,48 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: crisp
+spec:
+  gatewayClassName: eg
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: crisp.example.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: crisp-tls            # e.g. issued by cert-manager
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: crisp
+spec:
+  parentRefs:
+    - name: crisp
+      sectionName: https
+  hostnames: [crisp.example.com]
+  rules:
+    - matches:
+        - path: { type: PathPrefix, value: /api }
+      backendRefs:
+        - name: crisp-server
+          port: 80
+      timeouts:
+        request: 120s
+      filters: &hsts
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - name: Strict-Transport-Security
+                value: max-age=31536000; includeSubDomains
+    - matches:
+        - path: { type: PathPrefix, value: / }
+      backendRefs:
+        - name: crisp-web
+          port: 80
+      filters: *hsts

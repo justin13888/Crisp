@@ -21,6 +21,23 @@ jobs:
       - name: File size
         run: just file-size
 
+  manifests:
+    name: Kubernetes manifests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      CONTAINER_ENGINE: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: just
+      - name: Render and validate every combination
+        run: just manifests-check
+
   rust:
     name: Rust workspace (core + server + wasm)
     runs-on: ubuntu-latest

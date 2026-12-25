@@ -1,0 +1,8 @@
+# Scrapes crisp-server's metrics with the Prometheus Operator, which must be
+# installed. The scraper is expected in the `monitoring` namespace: patch the
+# NetworkPolicy where it runs in another.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+namespace: crisp
+resources:
+  - pod-monitor.yaml

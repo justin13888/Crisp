@@ -1,0 +1,220 @@
+"""Tests for scripts/check_manifests.py: python3 -m unittest discover -s scripts"""
+
+from __future__ import annotations
+
+import copy
+import unittest
+from typing import Any
+
+import check_manifests as gate
+
+HOST = "crisp.example.com"
+
+
+def _deployment(name: str) -> dict[str, Any]:
+    container = {
+        "name": name,
+        "image": f"registry.example:5000/{name}:1.2.3",
+        "envFrom": [{"configMapRef": {"name": "config"}}],
+        "ports": [{"name": "http", "containerPort": 8080}],
+        "securityContext": {
+            "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": True,
+            "capabilities": {"drop": ["ALL"]},
+        },
+    }
+    pod = {
+        "securityContext": {
+            "runAsNonRoot": True,
+            "runAsUser": 101,
+            "seccompProfile": {"type": "RuntimeDefault"},
+        },
+        "containers": [container],
+    }
+    return {
+        "kind": "Deployment",
+        "metadata": {"name": name},
+        "spec": {"template": {"spec": pod}},
+    }
+
+
+def _service(name: str) -> dict[str, Any]:
+    ports = [{"name": "http", "port": 80, "targetPort": "http"}]
+    return {"kind": "Service", "metadata": {"name": name}, "spec": {"ports": ports}}
+
+
+def _policy(name: str) -> dict[str, Any]:
+    selector = {"matchLabels": {"app.kubernetes.io/name": name}}
+    return {
+        "kind": "NetworkPolicy",
+        "metadata": {"name": name},
+        "spec": {"podSelector": selector, "policyTypes": ["Ingress"]},
+    }
+
+
+def _path(path: str, service: str) -> dict[str, Any]:
+    return {"path": path, "backend": {"service": {"name": service, "port": {"name": "http"}}}}
+
+
+def _good() -> dict[str, dict[str, Any]]:
+    """A deployment with nothing wrong, by a short name for each resource."""
+    paths = [_path("/api", "crisp-server"), _path("/", "crisp-web")]
+    data = {
+        "CRISP_READ_ACCESS": "accounts",
+        "CRISP_OIDC_ISSUER": "https://id.example.com",
+        "CRISP_OIDC_CLIENT_ID": "crisp",
+        "CRISP_OIDC_REDIRECT_URL": f"https://{HOST}/api/v1/auth/oidc/callback",
+    }
+    return {
+        "server": _deployment("crisp-server"),
+        "web": _deployment("crisp-web"),
+        "server service": _service("crisp-server"),
+        "web service": _service("crisp-web"),
+        "server policy": _policy("crisp-server"),
+        "web policy": _policy("crisp-web"),
+        "config": {"kind": "ConfigMap", "metadata": {"name": "config"}, "data": data},
+        "ingress": {
+            "kind": "Ingress",
+            "metadata": {"name": "crisp"},
+            "spec": {
+                "tls": [{"hosts": [HOST]}],
+                "rules": [{"host": HOST, "http": {"paths": paths}}],
+            },
+        },
+    }
+
+
+class Violations(unittest.TestCase):
+    def setUp(self) -> None:
+        self.resources = copy.deepcopy(_good())
+
+    def assert_only(self, *expected: str) -> None:
+        """Exactly one violation per expected text."""
+        found = gate.violations(list(self.resources.values()))
+        self.assertEqual(len(found), len(expected), found)
+        for text, violation in zip(expected, found, strict=True):
+            self.assertIn(text, violation)
+
+    def pod(self) -> dict[str, Any]:
+        return self.resources["server"]["spec"]["template"]["spec"]
+
+    def test_a_good_deployment_passes(self) -> None:
+        self.assert_only()
+
+    def test_a_secret_is_refused_as_a_resource_and_as_a_setting(self) -> None:
+        self.resources["secret"] = {"kind": "Secret", "metadata": {"name": "leak"}}
+        self.resources["config"]["data"]["CRISP_PLATFORM_SEED"] = "07"
+        self.assert_only("Secret leak", "CRISP_PLATFORM_SEED: a secret")
+
+    def test_root_is_refused_however_it_is_reached(self) -> None:
+        self.pod()["securityContext"]["runAsUser"] = 0
+        self.assert_only("may run as root")
+        self.pod()["securityContext"]["runAsUser"] = 101
+        self.pod()["containers"][0]["securityContext"]["runAsNonRoot"] = False
+        self.assert_only("may run as root")
+
+    def test_hardening_is_required(self) -> None:
+        self.pod()["containers"][0]["securityContext"] = {}
+        self.assert_only("privileges", "writable root", "capabilities")
+        self.resources = _good()
+        del self.pod()["securityContext"]["seccompProfile"]
+        self.assert_only("seccomp")
+
+    def test_an_init_container_is_held_to_the_same(self) -> None:
+        init = copy.deepcopy(self.pod()["containers"][0])
+        init["image"] = "crisp-server"
+        self.pod()["initContainers"] = [init]
+        self.assert_only("not a pinned release")
+
+    def test_images_are_pinned(self) -> None:
+        for image in ("registry.example:5000/crisp", "crisp:latest"):
+            self.pod()["containers"][0]["image"] = image
+            self.assert_only("not a pinned release")
+
+    def test_the_node_is_not_a_way_in(self) -> None:
+        self.pod()["hostNetwork"] = True
+        self.pod()["containers"][0]["ports"][0]["hostPort"] = 8080
+        self.resources["web service"]["spec"]["type"] = "NodePort"
+        self.assert_only("host's network", "on its node", "without the ingress")
+
+    def test_the_metrics_port_is_on_no_service_or_route(self) -> None:
+        metrics = {"name": "metrics", "port": 9464, "targetPort": "metrics"}
+        self.resources["server service"]["spec"]["ports"].append(metrics)
+        self.assert_only("other than http")
+        self.resources = _good()
+        path = self.resources["ingress"]["spec"]["rules"][0]["http"]["paths"][0]
+        path["backend"]["service"]["port"] = {"name": "metrics"}
+        self.assert_only("no port metrics")
+
+    def test_the_metrics_port_opens_only_to_a_scraper(self) -> None:
+        rule = {"from": [{"namespaceSelector": {}}], "ports": [{"port": "metrics"}]}
+        self.resources["server policy"]["spec"]["ingress"] = [rule]
+        self.assert_only("opens the metrics port")
+        self.resources["monitor"] = {"kind": "PodMonitor", "metadata": {"name": "m"}}
+        self.assert_only()
+        rule["ports"].append({"port": "http"})
+        self.assert_only("opens the metrics port")
+
+    def test_a_policy_names_its_peers_and_ports(self) -> None:
+        self.resources["server policy"]["spec"]["ingress"] = [{"ports": [{"port": "http"}]}]
+        self.assert_only("any peer or any port")
+        self.resources["server policy"]["spec"]["ingress"] = [{"from": [{"podSelector": {}}]}]
+        self.assert_only("any peer or any port")
+
+    def test_each_app_is_isolated(self) -> None:
+        del self.resources["web policy"]
+        self.assert_only("crisp-web: no NetworkPolicy")
+
+    def test_the_api_and_the_app_go_to_their_services(self) -> None:
+        paths = self.resources["ingress"]["spec"]["rules"][0]["http"]["paths"]
+        paths[0]["path"], paths[1]["path"] = paths[1]["path"], paths[0]["path"]
+        self.assert_only("/api must go to crisp-server")
+
+    def test_an_http_route_is_read_like_an_ingress(self) -> None:
+        del self.resources["ingress"]
+        match = [{"path": {"type": "PathPrefix", "value": "/api"}}]
+        self.resources["route"] = {
+            "kind": "HTTPRoute",
+            "metadata": {"name": "crisp"},
+            "spec": {
+                "hostnames": ["other.example.com"],
+                "rules": [
+                    {"matches": match, "backendRefs": [{"name": "crisp-server", "port": 9464}]}
+                ],
+            },
+        }
+        self.assert_only("no port 9464", "/api must go to", "other.example.com: routed")
+
+    def test_it_is_private(self) -> None:
+        data = self.resources["config"]["data"]
+        data["CRISP_READ_ACCESS"] = "public"
+        data["CRISP_OIDC_ISSUER"] = ""
+        self.assert_only("anyone may read", "CRISP_OIDC_ISSUER: not set")
+
+    def test_every_hostname_is_the_redirect_url_s(self) -> None:
+        self.resources["ingress"]["spec"]["tls"][0]["hosts"] = ["old.example.com"]
+        self.assert_only("old.example.com: routed")
+
+    def test_a_config_map_must_be_rendered_under_the_name_used(self) -> None:
+        self.resources["config"]["metadata"]["name"] = "config-abc123"
+        self.assert_only("ConfigMap config is not rendered", "ConfigMap config is not rendered")
+
+
+class Combinations(unittest.TestCase):
+    def test_each_choice_is_combined_with_every_other(self) -> None:
+        combinations = list(gate.combinations())
+        self.assertEqual(len(combinations), 12)
+        self.assertEqual(len(set(combinations)), 12)
+        self.assertIn((), combinations)
+        self.assertIn(("cloudnative-pg", "gateway-api", "pod-monitor"), combinations)
+        for combination in combinations:
+            self.assertFalse({"ingress-traefik", "gateway-api"} <= set(combination))
+
+    def test_no_component_is_left_out(self) -> None:
+        named = {name for combination in gate.combinations() for name in combination}
+        present = {path.name for path in (gate.REPO_ROOT / "deploy/components").iterdir()}
+        self.assertEqual(named, present)
+
+
+if __name__ == "__main__":
+    unittest.main()
