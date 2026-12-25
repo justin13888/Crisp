@@ -32,6 +32,12 @@ export const browse = {
   "result.saving": "Saving",
   "result.save": "Save to library",
   "result.gone": "The server no longer has this recipe.",
+  "result.update": "Update",
+  "result.updating": "Updating",
+  "replace.title": "Replace your unpublished copy?",
+  "replace.body":
+    "Your copy, “{{title}}”, last saved {{when}}, hasn’t been published as far as this device knows. Updating replaces it with the server’s “{{published}}”, and your changes can’t be recovered. To keep them, cancel and export your copy first.",
+  "replace.confirm": "Replace my copy",
   // Registry codes (crisp-v1.cddl); other codes are capitalized as-is.
   "facet.appetizer": "Appetizer",
   "facet.main": "Main",

@@ -91,11 +91,10 @@ export async function inspect(bytes: Uint8Array): Promise<{
   return { bundle, summary, report };
 }
 
-/**
- * Stores `.crisp` bytes in the library. The file must open and be
- * structurally compliant; anything else is refused with the report.
- */
-export async function addFile(bytes: Uint8Array): Promise<ImportResult> {
+/** Opens and verifies bytes to store; refuses a file that is not compliant. */
+async function admit(
+  bytes: Uint8Array,
+): Promise<Pick<LibraryEntry, "summary" | "report">> {
   const { bundle, summary, report } = await inspect(bytes);
   bundle.free();
   if (!report.compliant) {
@@ -104,8 +103,16 @@ export async function addFile(bytes: Uint8Array): Promise<ImportResult> {
       `This file does not verify${failed?.detail ? `: ${failed.detail}` : "."}`,
     );
   }
-  const store = await getStore();
-  const existing = await store.bundles.get(summary.doc_id);
+  return { summary, report };
+}
+
+/** Stores an admitted file over `existing`, the copy held of its document. */
+async function storeAdmitted(
+  bytes: Uint8Array,
+  { summary, report }: Pick<LibraryEntry, "summary" | "report">,
+  existing: BundleRecord | undefined,
+  revisionPublished: boolean,
+): Promise<ImportResult> {
   const now = Date.now();
   const record: BundleRecord = {
     docId: summary.doc_id,
@@ -114,19 +121,102 @@ export async function addFile(bytes: Uint8Array): Promise<ImportResult> {
     revision: summary.recipes[0]?.revision ?? "",
     bytes,
     report,
-    published: report.trust === "endorsed" || (existing?.published ?? false),
+    published: revisionPublished || (existing?.published ?? false),
     publishedTo: existing?.publishedTo,
+    revisionPublished,
     importedAt: existing?.importedAt ?? now,
     updatedAt: now,
   };
-  await store.bundles.put(record);
+  await (await getStore()).bundles.put(record);
   log.info("stored", {
     docId: record.docId,
     revision: record.revision,
     trust: report.trust,
+    revisionPublished,
     replaced: Boolean(existing),
+    replacedRevision: existing?.revision,
   });
   return { entry: { record, summary, report }, replaced: Boolean(existing) };
+}
+
+/**
+ * Stores `.crisp` bytes in the library. The file must open and be
+ * structurally compliant; anything else is refused with the report.
+ */
+export async function addFile(bytes: Uint8Array): Promise<ImportResult> {
+  const admitted = await admit(bytes);
+  const existing = await (await getStore()).bundles.get(
+    admitted.summary.doc_id,
+  );
+  const endorsed = admitted.report.trust === "endorsed";
+  return storeAdmitted(bytes, admitted, existing, endorsed);
+}
+
+/** What came of storing a downloaded file. */
+export type DownloadResult =
+  | { kind: "stored"; entry: LibraryEntry }
+  /** Nothing was stored: `held` would be lost, and the cook has to agree. */
+  | { kind: "unpublished"; held: BundleRecord };
+
+/**
+ * Stores a file downloaded from a server. A held copy that is not known to
+ * be published is replaced only when `agreed` is its `updatedAt`, so the
+ * cook's agreement covers the copy they were asked about and no later edit.
+ */
+export async function addDownload(
+  bytes: Uint8Array,
+  agreed: number | null = null,
+): Promise<DownloadResult> {
+  const admitted = await admit(bytes);
+  const held = await (await getStore()).bundles.get(admitted.summary.doc_id);
+  if (held && !held.revisionPublished && held.updatedAt !== agreed) {
+    log.info("download.held-unpublished", {
+      docId: held.docId,
+      held: held.revision,
+      offered: admitted.summary.recipes[0]?.revision,
+    });
+    return { kind: "unpublished", held };
+  }
+  const { entry } = await storeAdmitted(bytes, admitted, held, true);
+  return { kind: "stored", entry };
+}
+
+/** What this device holds of a document, to compare with a server's copy. */
+export interface HeldCopy {
+  /** The revision of each recipe in the file. */
+  revisions: string[];
+  /** When the file was last edited (epoch seconds). */
+  modifiedAt: number;
+}
+
+/** The comparable part of a file's summary. */
+export function heldCopy(
+  summary: Pick<BundleSummary, "recipes" | "modified_at">,
+): HeldCopy {
+  return {
+    revisions: summary.recipes.map((recipe) => recipe.revision),
+    modifiedAt: summary.modified_at,
+  };
+}
+
+/** Every readable stored file's {@link HeldCopy}, by document id. */
+export async function heldCopies(): Promise<Map<string, HeldCopy>> {
+  const engine = await loadEngine();
+  const copies = new Map<string, HeldCopy>();
+  for (const record of await (await getStore()).bundles.all()) {
+    try {
+      const bundle = engine.Bundle.open(record.bytes);
+      try {
+        const summary = bundle.summary(preferredLanguages());
+        copies.set(record.docId, heldCopy(summary));
+      } finally {
+        bundle.free();
+      }
+    } catch (error: unknown) {
+      log.warn("unreadable", { docId: record.docId, error: String(error) });
+    }
+  }
+  return copies;
 }
 
 /** Every stored file, newest first, opened and re-verified. */
@@ -200,7 +290,10 @@ export function publishedHere(
   );
 }
 
-/** Records that this device published `docId` to `url` as `username`. */
+/**
+ * Records that this device published the held copy of `docId` to `url` as
+ * `username`.
+ */
 export async function markPublished(
   docId: string,
   url: string,
@@ -208,11 +301,15 @@ export async function markPublished(
 ): Promise<void> {
   const store = await getStore();
   const record = await store.bundles.get(docId);
-  if (!record || publishedHere(record.publishedTo, url, username)) return;
+  if (!record) return;
+  const known = publishedHere(record.publishedTo, url, username);
+  if (known && record.revisionPublished) return;
+  const listed = publications(record.publishedTo);
   await store.bundles.put({
     ...record,
     published: true,
-    publishedTo: [...publications(record.publishedTo), { url, username }],
+    publishedTo: known ? listed : [...listed, { url, username }],
+    revisionPublished: true,
     updatedAt: Date.now(),
   });
   log.info("published.recorded", { docId, url, username });
@@ -238,6 +335,8 @@ export async function markUnpublished(
     ...record,
     published: remaining.length > 0,
     publishedTo: remaining,
+    revisionPublished:
+      remaining.length > 0 && record.revisionPublished === true,
     updatedAt: Date.now(),
   });
   log.info("unpublished", { docId, url, username });

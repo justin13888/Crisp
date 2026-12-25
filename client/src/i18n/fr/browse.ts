@@ -35,6 +35,12 @@ export const browse = {
   "result.saving": "Enregistrement",
   "result.save": "Ajouter à la bibliothèque",
   "result.gone": "Le serveur n’a plus cette recette.",
+  "result.update": "Mettre à jour",
+  "result.updating": "Mise à jour",
+  "replace.title": "Remplacer votre copie non publiée ?",
+  "replace.body":
+    "Votre copie, « {{title}} », enregistrée pour la dernière fois {{when}}, n’a pas été publiée à la connaissance de cet appareil. La mise à jour la remplace par « {{published}} », la version du serveur, et vos modifications seront irrécupérables. Pour les garder, annulez et exportez d’abord votre copie.",
+  "replace.confirm": "Remplacer ma copie",
   "facet.appetizer": "Entrée",
   "facet.main": "Plat principal",
   "facet.side": "Accompagnement",
