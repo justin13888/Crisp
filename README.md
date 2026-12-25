@@ -88,11 +88,17 @@ What a public server defends against, and how, is in
 | `CRISP_VERIFY_CONCURRENCY` | | CPU count | Signature verifications and endorsements run at once; more wait their turn |
 | `CRISP_SESSION_TTL_SECS` | | 30 days | Session lifetime |
 | `CRISP_CHALLENGE_TTL_SECS` | | 5 minutes | Login challenge lifetime |
-| `CRISP_PURGE_INTERVAL_SECS` | | 10 minutes | How often expired sessions and challenges are purged |
+| `CRISP_PURGE_INTERVAL_SECS` | | 10 minutes | How often expired sessions, challenges, and provider logins are purged |
+| `CRISP_READ_ACCESS` | | `public` | Who may browse, search, and download recipes and read account profiles: `public` for anyone, `accounts` for a signed-in account ([private servers](docs/deployment.md#private-servers)) |
+| `CRISP_OIDC_ISSUER` | | none | The OpenID Connect provider's issuer URL. Set with the next three, it makes registering and signing in need a login there as well as the Crisp key ([private servers](docs/deployment.md#private-servers)) |
+| `CRISP_OIDC_CLIENT_ID` | with the issuer | — | This server's client id at the provider |
+| `CRISP_OIDC_CLIENT_SECRET` | with the issuer | — | Its client secret — keep it secret |
+| `CRISP_OIDC_REDIRECT_URL` | with the issuer | — | The server's public callback URL, ending in `/api/v1/auth/oidc/callback`, as registered at the provider |
+| `CRISP_OIDC_SESSION_TTL_SECS` | | 24 hours | Lifetime of a session signed in through the provider; replaces `CRISP_SESSION_TTL_SECS` there |
 | `CRISP_LIMIT_REGISTER` | | `10/3600` | Registrations per client IP, as `REQUESTS/SECONDS` |
 | `CRISP_LIMIT_CHALLENGE` | | `10/300` | Login challenges per username |
 | `CRISP_LIMIT_CHALLENGE_PEER` | | `30/60` | Login challenges per client IP, any username |
-| `CRISP_LIMIT_LOGIN` | | `30/60` | Logins per client IP |
+| `CRISP_LIMIT_LOGIN` | | `30/60` | Logins per client IP; starting a login at the OpenID Connect provider counts as one too |
 | `CRISP_LIMIT_PUBLISH` | | `60/3600` | Uploads per account |
 | `CRISP_LIMIT_SUGGEST` | | `20/3600` | Ingredient-index suggestions per account |
 | `CRISP_LIMIT_QUERY` | | `120/60` | Browse and search requests per client IP, shared |

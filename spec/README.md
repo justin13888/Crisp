@@ -469,6 +469,11 @@ To sign in to a server, a client answers a random challenge nonce by signing
 `usr…` id of the server's current platform key. Binding the audience stops a
 malicious server from relaying another server's challenge.
 
+A server MAY ask for a login at an OpenID Connect provider besides this
+signature, and MAY require a session for reading what it publishes. Its
+`GET /api/v1/server-info` says so in `oidc_sign_in` and `reads_need_account`;
+a client reads an absent field as `false`. Neither changes what is signed.
+
 ### 8.8 Endorsement revocation
 
 A platform withdraws an endorsement by **revoking** it: it adds a

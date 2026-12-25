@@ -32,6 +32,7 @@ PostgreSQL is reachable only from the cluster.
 | --- | --- |
 | Platform endorsement key (`CRISP_PLATFORM_SEED`) | Signs every endorsement and every key-set and revocation-list signature; its `usr…` id is the login audience. Whoever holds it speaks as the server. |
 | Account sessions | A bearer token publishes, unpublishes, and deletes as its account. |
+| OpenID Connect client secret (`CRISP_OIDC_CLIENT_SECRET`) | Lets its holder redeem this server's authorization codes at the provider, though not without the PKCE verifier only the server has. |
 | Identity keys | A cook's seed signs their recipes and logins. It never reaches the server; the client stores it wrapped in a key file (spec §8.6). |
 | Stored bundles and the index | What the server is for; also what quotas bound and backups protect. |
 | Reputation of endorsements | An endorsement says "published here at `signed_at`". Endorsing abusive content, or endorsing as someone else, spends that reputation. |
@@ -83,11 +84,38 @@ defence there.
 | Cross-site request forgery | Authentication is a bearer header, never a cookie, so a cross-site page cannot ride a session; `CRISP_ALLOWED_ORIGINS` is required in production ([Secrets and configuration](deployment.md#secrets-and-configuration)). |
 | A suspended account keeps working | Suspension deletes its sessions and challenges in the same transaction; login refuses it after the signature verifies. |
 
-Residual: a token is valid for `CRISP_SESSION_TTL_SECS` (30 days by default)
+Residual: a token is valid for `CRISP_SESSION_TTL_SECS` (30 days by default;
+24 hours through a provider, below)
 and is held in the browser's storage, so script running in the client's
 origin can read it. The client's Content-Security-Policy admits script only
 from that origin, which narrows this to a compromise of the files the origin
 serves (see the review findings).
+
+### Private access through a provider
+
+These apply where `CRISP_OIDC_ISSUER` or `CRISP_READ_ACCESS=accounts` is set
+([Private servers](deployment.md#private-servers)).
+
+| Threat | Mitigation |
+| --- | --- |
+| A stolen key file, or a stolen provider password, signs in | A session needs both: the provider's login and the key's signature over a fresh challenge. The key-only routes are refused 403 `oidc_required`. |
+| A forged or substituted ID token | Signature, `iss`, `aud`, `azp`, `exp`, `iat`, and `nonce` are checked. Algorithms are an allowlist (EdDSA with Ed25519, ECDSA, RSA, ML-DSA-65); `none` and every HMAC are refused, and a key verifies only its own algorithm. |
+| A stolen authorization code | The server is a confidential client and uses PKCE (S256); the login's `state` is consumed before the code is sent, so a callback works once. |
+| Login cross-site request forgery: a victim finishes the attacker's login | The one-time code the web app receives is good only with a verifier the server gave to the browser that began that login, and only together with the key's signature. |
+| The one-time code leaks | It is in the URL fragment, which is sent to no server, is removed from the address bar on arrival, works once, and expires in five minutes. The provider's own tokens never leave the server. |
+| The callback as an open redirect | It returns only to the page named at the start, which must be on the redirect URL's origin or in `CRISP_ALLOWED_ORIGINS`. |
+| A user the provider removed keeps a session | Back-channel logout deletes the sessions it names on every replica; `CRISP_OIDC_SESSION_TTL_SECS` (24 hours) bounds what a lost logout leaves. |
+| A logout races a sign-in | Logins, codes, and logouts are ordered in PostgreSQL; a logout ends every login that began before it, whichever replica either reaches. |
+| A forged or replayed logout token | Verified like an ID token, with the logout event required and a `nonce` refused; each `jti` is accepted once, for as long as the token could be replayed. |
+| Floods of forged tokens, or a provider outage | Provider keys are cached, an unknown key id re-reads them at most every 30 seconds, and a failed read is remembered for 5. The provider is never asked about an existing session. |
+| Reading a private server without an account | The guard on each read route runs before its handler; a test fails when a route is added without one and is not listed as open. |
+
+Residual: the provider is trusted. Whoever controls it, or its signing key,
+can log anyone out and can open new accounts, but cannot act as an existing
+account without that account's key. Usernames are not hidden: the sign-in
+routes stay open, and registering a taken one is refused by name to anyone
+the provider admits. The logout endpoint has no rate budget, so that no
+logout is dropped; its cost is one signature check.
 
 ### Publication and endorsement
 
