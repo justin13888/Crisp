@@ -202,6 +202,16 @@ describe("DevicesCard", () => {
     expect(host.querySelectorAll("li")).toHaveLength(0);
   });
 
+  test("a device already removed elsewhere is removed here too", async () => {
+    signedIn();
+    devices = [LAPTOP];
+    const host = await render();
+    refuse = { status: 404 };
+    await click(host, `Remove ${LAPTOP.name}`);
+    expect(host.querySelectorAll("li")).toHaveLength(0);
+    expect(host.querySelector("[role=alert]")).toBeNull();
+  });
+
   test("forgets a session the server ended, and reports other failures", async () => {
     signedIn();
     refuse = { status: 401 };

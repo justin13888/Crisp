@@ -55,7 +55,11 @@ export function DevicesCard() {
     setRemoving(device.id);
     setError(null);
     try {
-      await (await client()).removeDevice(device.id);
+      const server = await client();
+      await server.removeDevice(device.id).catch((cause: unknown) => {
+        // Removed elsewhere already, which is what was asked for.
+        if (!isCrispFailure(cause) || cause.status !== 404) throw cause;
+      });
       log.info("device.removed", { device: device.id });
       setDevices((all) => all?.filter((d) => d.id !== device.id) ?? null);
     } catch (cause: unknown) {
