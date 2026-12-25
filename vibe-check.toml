@@ -50,5 +50,6 @@ pass-secrets = ["CRISP_TEST_DATABASE_URL"]
 [baseline]
 # `biome ci` also enforces biome's assist actions (import/export sorting),
 # which ci.yml's `biome format .` and `biome lint .` do not run; 19 such
-# findings already exist on master. Only new ones block.
+# findings already exist on master. Only new ones block: against the merge
+# base on a pull request, and the commit before the push on master.
 "js.biome@client" = true

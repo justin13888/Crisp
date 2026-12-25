@@ -50,3 +50,7 @@ jobs:
         with:
           tool: just
       - uses: getkono/vibe-check@40403e38b4d810c90c491ac21a7865d6d673ecba # v0.2.0-rc.3
+        with:
+          # A push has no GITHUB_BASE_REF, and the default base would be the
+          # pushed commit itself, so every finding would count as pre-existing.
+          args: ${{ github.event_name == 'push' && format('--base {0}', github.event.before) || '' }}
