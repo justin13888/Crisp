@@ -18,11 +18,48 @@ its sources. Install both.
 
 ## Install
 
+### A released binary
+
+Each [release](https://github.com/justin13888/Crisp/releases) carries
+`crisp-mcp` for three platforms:
+
+| Platform | `TARGET` |
+| --- | --- |
+| Linux x86_64 | `x86_64-unknown-linux-gnu` |
+| Linux arm64 | `aarch64-unknown-linux-gnu` |
+| macOS arm64 (Apple silicon) | `aarch64-apple-darwin` |
+
+Download the archive and the checksums, verify, and put the binary on your
+`PATH`:
+
+```bash
+TARGET=x86_64-unknown-linux-gnu
+base=https://github.com/justin13888/Crisp/releases/latest/download
+curl -fLO "$base/crisp-mcp-$TARGET.tar.gz"
+curl -fLO "$base/SHA256SUMS"
+sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 --check --ignore-missing SHA256SUMS
+tar -xzf "crisp-mcp-$TARGET.tar.gz" crisp-mcp
+mkdir -p ~/.local/bin
+install -m 755 crisp-mcp ~/.local/bin/
+```
+
+Go on only if the check prints `OK` for the archive. For a particular version,
+replace `latest/download` with `download/v0.1.0`; `latest` skips pre-releases.
+
+The Linux binaries need glibc 2.36 or newer (Debian 12, Ubuntu 24.04, Fedora
+37); on an older or musl-based system, build from source. The macOS binary is
+not notarized, so macOS blocks it if you download it with a browser instead of
+`curl`; `xattr -d com.apple.quarantine crisp-mcp` allows it.
+
+### From source
+
 ```bash
 cargo install --path mcp      # from a checkout of this repository
 ```
 
-This puts the `crisp-mcp` binary in `~/.cargo/bin`.
+This puts the `crisp-mcp` binary in `~/.cargo/bin`. An MCP client started from
+the desktop may not have either directory on its `PATH`; give it the binary's
+full path as the command.
 
 ## Configure
 
