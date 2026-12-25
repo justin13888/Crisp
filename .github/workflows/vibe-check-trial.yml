@@ -1,0 +1,56 @@
+# Non-required, side-by-side trial of vibe-check v0.2.0-rc.3 next to ci.yml.
+# It changes nothing about how pull requests merge. Tracked by the issue
+# "Replace existing CI with vibe-check"; remove this file if the trial ends.
+name: vibe-check (trial)
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  vibe-check:
+    runs-on: ubuntu-latest
+    # The PostgreSQL tests fail rather than skip where CI is set, so
+    # rust.test and rust.coverage need the same database ci.yml provides.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: crisp
+          POSTGRES_PASSWORD: crisp
+          POSTGRES_DB: crisp
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U crisp"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      CRISP_TEST_DATABASE_URL: postgresql://crisp:crisp@localhost:5432/crisp
+      # The action caches ./target and has no switch for it. Building elsewhere
+      # keeps gigabytes of build output out of the repository's 10 GB cache
+      # limit, where they would evict ci.yml's caches. The cost: every run
+      # compiles the workspace from scratch.
+      CARGO_TARGET_DIR: /tmp/vibe-check-target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Install rust-toolchain.toml's components up front: parallel checks
+      # otherwise race rustup's first-time component install.
+      - run: rustup toolchain install
+      # rust.coverage writes target/lcov.info, and with CARGO_TARGET_DIR set
+      # nothing else creates that directory first.
+      - run: mkdir -p target
+      # repo.freshness.ingredients runs `just ingredients-check`.
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: just
+      - uses: getkono/vibe-check@40403e38b4d810c90c491ac21a7865d6d673ecba # v0.2.0-rc.3
+        with:
+          # A push has no GITHUB_BASE_REF, and the default base would be the
+          # pushed commit itself, so every finding would count as pre-existing.
+          args: ${{ github.event_name == 'push' && format('--base {0}', github.event.before) || '' }}
