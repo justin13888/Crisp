@@ -18,6 +18,20 @@ its sources. Install both.
 
 ## Install
 
+### In Claude Code, as a plugin
+
+The `crisp-skills` plugin brings the skills and runs `crisp-mcp` itself, so
+there is no binary to install and no environment to set:
+
+```bash
+claude plugin marketplace add justin13888/crisp-skills
+claude plugin install crisp@crisp-skills
+```
+
+Then run `/plugin configure crisp@crisp-skills` in Claude Code
+([settings](https://github.com/justin13888/crisp-skills#as-a-claude-code-plugin)).
+The rest of this section, and [Configure](#configure), are for other clients.
+
 ### A released binary
 
 Each [release](https://github.com/justin13888/Crisp/releases) carries
