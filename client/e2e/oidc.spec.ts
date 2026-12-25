@@ -28,8 +28,12 @@ const SERVER_INFO = {
 /** The key fingerprint of the agent device waiting for approval. */
 const FINGERPRINT = "ab".repeat(32);
 
+/** Where the server lists agent devices, and removes one by fingerprint. */
+const DEVICES = "/auth/devices";
+
 /** What a request carried that these tests care about. */
 interface Seen {
+  method: string;
   path: string;
   authorization: string | undefined;
   body: Record<string, unknown>;
@@ -41,6 +45,7 @@ async function fakeServer(page: Page): Promise<Seen[]> {
   const cors = {
     "access-control-allow-origin": "*",
     "access-control-allow-headers": "*, authorization",
+    "access-control-allow-methods": "*",
   };
   await page.route(`${SERVER}/**`, async (route) => {
     const request = route.request();
@@ -52,10 +57,15 @@ async function fakeServer(page: Page): Promise<Seen[]> {
     const authorization = request.headers()["authorization"];
     const body: unknown = request.postDataJSON() ?? {};
     seen.push({
+      method: request.method(),
       path,
       authorization,
       body: body as Record<string, unknown>,
     });
+    if (request.method() === "DELETE" && path === `${DEVICES}/${FINGERPRINT}`) {
+      await route.fulfill({ status: 204, headers: cors });
+      return;
+    }
     const answers: Record<string, unknown> = {
       "/server-info": SERVER_INFO,
       "/auth/oidc/start": {
@@ -70,7 +80,7 @@ async function fakeServer(page: Page): Promise<Seen[]> {
         expires_at: 4_000_000_000,
       },
       "/recipes": { recipes: [], limit: 24, offset: 0 },
-      "/auth/devices": { devices: [] },
+      [DEVICES]: { devices: [] },
       "/auth/devices/review": {
         id: FINGERPRINT,
         name: "crisp-mcp on laptop",
@@ -174,6 +184,15 @@ test("signs in through the provider and then browses", async ({
     authorization: "Bearer session",
     body: { code: "bcdf ghjk", id: FINGERPRINT },
   });
+
+  // And removed by its fingerprint.
+  await devices
+    .getByRole("button", { name: "Remove crisp-mcp on laptop" })
+    .click();
+  await expect(devices).toContainText("No devices approved yet.");
+  expect(seen.filter((s) => s.method === "DELETE")).toMatchObject([
+    { path: `${DEVICES}/${FINGERPRINT}`, authorization: "Bearer session" },
+  ]);
 
   await page.goto("/browse");
   await expect(page.getByText("Nothing has been published")).toBeVisible();
