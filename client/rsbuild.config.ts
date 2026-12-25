@@ -7,8 +7,9 @@ import { pluginServiceWorker } from "./plugins/sw";
  * styles, workers, and the WASM engine come only from the app's own origin
  * (`'wasm-unsafe-eval'` lets `WebAssembly.instantiate` compile it); images
  * also from the `blob:`/`data:` URLs bundle images are shown through; and
- * network requests go to the origin, to `https:` Crisp servers the cook
- * adds, and to a server on this machine (the default `localhost:8080`).
+ * network requests go to the origin (the default server of a production
+ * build), and to `https:` Crisp servers or a server on this machine the
+ * cook adds.
  * Hosts serving `dist/` send it as a header with {@link HEADER_ONLY} added;
  * `docs/deployment.md` has the reference configuration.
  */

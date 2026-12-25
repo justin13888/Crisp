@@ -579,6 +579,15 @@ them from their own origin, e.g. `app.example.com`, the origin you list in
 `CRISP_ALLOWED_ORIGINS`. Any path that is not a file serves `index.html`,
 because routes such as `/settings` are resolved in the page.
 
+**Which server the app uses.** Until the cook connects to another server in
+Settings, a production build uses the origin that serves the page. To make
+that work, route `/api/` on the client's name to `crisp-server` and the rest
+to the static files; the app and the API then share one origin, and CORS does
+not apply between them. When the API has its own name instead, as in the
+examples below, each cook enters its address (`https://api.example.com`) once
+under Settings. A server a cook already connected to is kept across releases.
+Development builds (`bun run dev`) use `http://localhost:8080`.
+
 **Content-Security-Policy.** The session token and the unlocked identity key
 live in the client's origin, so the client runs under a policy that lets
 script, styles, workers, and the WASM engine come only from that origin
@@ -597,9 +606,9 @@ Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval
 ```
 
 `connect-src` allows any `https:` server, because the cook chooses which
-Crisp servers to use, plus a server on the cook's own machine (the client's
-default is `http://localhost:8080`). A plain-`http` server anywhere else is
-refused; a page served over `https` could not reach one anyway.
+Crisp servers to use, plus a server on the cook's own machine.
+A plain-`http` server anywhere else is refused unless it is the origin serving
+the page; a page served over `https` could not reach one anyway.
 
 **Caddy:**
 

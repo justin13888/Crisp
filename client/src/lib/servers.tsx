@@ -22,6 +22,7 @@ import {
   nowSeconds,
   type ServerInfoView,
 } from "./crisp";
+import { ACTIVE_KEY, initialServerUrl } from "./defaultServer";
 import { useIdentity } from "./identity";
 import { createLogger } from "./log";
 import {
@@ -46,12 +47,6 @@ import {
 import { getStore, type ServerRecord } from "./store";
 
 const log = createLogger("server");
-
-/** The default server, used until the cook picks another. */
-export const DEFAULT_SERVER_URL = "http://localhost:8080";
-
-/** The local setting naming the active server. */
-const ACTIVE_KEY = "crisp.activeServer";
 
 export {
   endSessionsEverywhere,
@@ -133,8 +128,8 @@ const ServerContext = createContext<ServerContextValue | null>(null);
 /** Provides the server connection to the app. */
 export function ServerProvider({ children }: { children: ReactNode }) {
   const identity = useIdentity();
-  const [url, setUrl] = useState(
-    () => localStorage.getItem(ACTIVE_KEY) ?? DEFAULT_SERVER_URL,
+  const [url, setUrl] = useState(() =>
+    initialServerUrl(localStorage, import.meta.env.PROD, location.origin),
   );
   const [record, setRecord] = useState<ServerRecord | null>(null);
   const [status, setStatus] = useState<ServerStatus>("idle");

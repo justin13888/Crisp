@@ -58,10 +58,9 @@ export function UnpublishActions({
     setBusy(target);
     setError(null);
     try {
-      await server.unpublish(docId, target === "revision" ? revision : null);
-      if (target === "document") {
-        await markUnpublished(docId, server.url, username);
-      }
+      const which = target === "revision" ? revision : null;
+      await server.unpublish(docId, which);
+      await markUnpublished(docId, server.url, username, which);
       log.info("unpublished", { docId, target });
       setRemoved(target);
     } catch (cause: unknown) {

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { ACTIVE_KEY, initialServerUrl } from "./defaultServer";
 import {
   endSessionsEverywhere,
   publishFailureMessage,
@@ -12,6 +13,32 @@ function serverFailure(message: string, code?: string, status = 403): Error {
   error.name = "CrispFailure";
   return Object.assign(error, { code, status });
 }
+
+describe("initialServerUrl", () => {
+  const ORIGIN = "https://cook.example.test";
+  const settings = (chosen: string | null) => ({
+    getItem: (key: string) => (key === ACTIVE_KEY ? chosen : null),
+  });
+
+  test("a production build starts with the origin serving the page", () => {
+    expect(initialServerUrl(settings(null), true, ORIGIN)).toBe(ORIGIN);
+  });
+
+  test("a development build starts with the server on this machine", () => {
+    expect(initialServerUrl(settings(null), false, ORIGIN)).toBe(
+      "http://localhost:8080",
+    );
+  });
+
+  test("a server the cook chose is kept in both", () => {
+    const chosen = "https://crisp.example.test";
+    for (const production of [true, false]) {
+      expect(initialServerUrl(settings(chosen), production, ORIGIN)).toBe(
+        chosen,
+      );
+    }
+  });
+});
 
 describe("endSessionsEverywhere", () => {
   /** Runs it with `logoutAll` behaving as given; reports whether it cleared. */

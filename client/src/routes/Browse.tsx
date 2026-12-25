@@ -8,12 +8,15 @@ import {
   facetCount,
   facetLabel,
   hasFilters,
+  libraryState,
   mayHaveMore,
   PAGE_SIZE,
   pageRequest,
   toggleFacet,
 } from "../components/library/browseModel";
-import { Spinner } from "../components/library/ui";
+import { relativeTime } from "../components/library/libraryModel";
+import { ResultCard, type SaveState } from "../components/library/ResultCard";
+import { ConfirmDialog, Spinner } from "../components/library/ui";
 import { useEngine } from "../hooks/useEngine";
 import { LITERAL_VALUES, Trans, useTranslation } from "../i18n";
 import {
@@ -22,18 +25,23 @@ import {
   isCrispFailure,
   type RemoteRecipe,
 } from "../lib/crisp";
-import { addFile } from "../lib/library";
+import {
+  addDownload,
+  type HeldCopy,
+  heldCopies,
+  heldCopy,
+} from "../lib/library";
 import { createLogger } from "../lib/log";
 import { useServer } from "../lib/servers";
-import { getStore } from "../lib/store";
+import type { BundleRecord } from "../lib/store";
 
 const log = createLogger("browse");
 
-/** A saved-state per result. */
-type SaveState =
-  | { kind: "saving" }
-  | { kind: "saved" }
-  | { kind: "failed"; reason: string };
+/** An update waiting for the cook to agree to lose the copy held here. */
+interface Pending {
+  recipe: RemoteRecipe;
+  held: BundleRecord;
+}
 
 /** One group of facet chips. */
 function FacetGroup({
@@ -70,71 +78,6 @@ function FacetGroup({
   );
 }
 
-/** One published recipe with its save action. */
-function ResultCard({
-  recipe,
-  inLibrary,
-  save,
-  onSave,
-}: {
-  recipe: RemoteRecipe;
-  inLibrary: boolean;
-  save: SaveState | undefined;
-  onSave(): void;
-}) {
-  const { t } = useTranslation("browse");
-  const open = `/recipe/${encodeURIComponent(recipe.doc_id)}`;
-  return (
-    <article className="card result-card">
-      <h3 className="result-card__title">{recipe.title}</h3>
-      {recipe.authors.length > 0 && (
-        <p className="muted result-card__authors">
-          {t("result.by", { authors: recipe.authors.join(", ") })}
-        </p>
-      )}
-      {recipe.summary && (
-        <p className="result-card__summary">{recipe.summary}</p>
-      )}
-      {recipe.tags.length > 0 && (
-        <ul
-          className="chips clean result-card__tags"
-          aria-label={t("result.tags")}
-        >
-          {recipe.tags.map((tag) => (
-            <li key={tag} className="chip">
-              {tag}
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="cluster result-card__actions">
-        {inLibrary || save?.kind === "saved" ? (
-          <>
-            <span className="badge ok">{t("result.inLibrary")}</span>
-            <Link className="button secondary" to={open}>
-              {t("result.open")}
-            </Link>
-          </>
-        ) : (
-          <button
-            type="button"
-            onClick={onSave}
-            disabled={save?.kind === "saving"}
-          >
-            {save?.kind === "saving" && <Spinner label={t("result.saving")} />}
-            {t("result.save")}
-          </button>
-        )}
-      </div>
-      {save?.kind === "failed" && (
-        <p className="field-error" role="alert">
-          {save.reason}
-        </p>
-      )}
-    </article>
-  );
-}
-
 /** Published recipes on the active server. */
 export function Browse() {
   const { t } = useTranslation("browse");
@@ -146,7 +89,8 @@ export function Browse() {
   const [loading, setLoading] = useState(false);
   const [more, setMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [local, setLocal] = useState<Set<string>>(new Set());
+  const [local, setLocal] = useState<ReadonlyMap<string, HeldCopy>>(new Map());
+  const [pending, setPending] = useState<Pending | null>(null);
   const [saves, setSaves] = useState<Record<string, SaveState>>({});
   const request = useRef(0);
   const online = server.status === "online";
@@ -155,9 +99,9 @@ export function Browse() {
   const signedOut = needsAccount && server.username === null;
 
   useEffect(() => {
-    void getStore()
-      .then((store) => store.bundles.all())
-      .then((records) => setLocal(new Set(records.map((r) => r.docId))))
+    void heldCopies()
+      // A copy saved meanwhile is newer than what was read.
+      .then((read) => setLocal((saved) => new Map([...read, ...saved])))
       .catch((cause: unknown) =>
         log.warn("local.failed", { error: errorMessage(cause) }),
       );
@@ -211,26 +155,31 @@ export function Browse() {
     if (online && !signedOut) void fetchPage(filters, 0);
   }, [online, signedOut, filters, fetchPage]);
 
-  const save = async (recipe: RemoteRecipe) => {
-    setSaves((s) => ({ ...s, [recipe.doc_id]: { kind: "saving" } }));
+  /** Saves or updates; `agreed` names the unpublished copy it may replace. */
+  const save = async (recipe: RemoteRecipe, agreed: number | null = null) => {
+    const { doc_id: docId, revision } = recipe;
+    const show = (state?: SaveState) =>
+      setSaves(({ [docId]: _, ...rest }) =>
+        state ? { ...rest, [docId]: state } : rest,
+      );
+    show({ kind: "saving" });
     let api: CrispServer | null = null;
     try {
       api = await client();
-      const bytes = await api.download(recipe.doc_id, recipe.revision);
+      const bytes = await api.download(docId, revision);
       if (!bytes) throw new Error(t("result.gone"));
-      await addFile(bytes);
-      setSaves((s) => ({ ...s, [recipe.doc_id]: { kind: "saved" } }));
-      setLocal((set) => new Set(set).add(recipe.doc_id));
-      log.info("saved", { docId: recipe.doc_id, revision: recipe.revision });
+      const result = await addDownload(bytes, agreed);
+      show();
+      if (result.kind === "unpublished") {
+        setPending({ recipe, held: result.held });
+        return;
+      }
+      const { summary } = result.entry;
+      setLocal((held) => new Map(held).set(summary.doc_id, heldCopy(summary)));
+      log.info("saved", { docId, revision });
     } catch (cause: unknown) {
-      log.warn("save.failed", {
-        docId: recipe.doc_id,
-        error: errorMessage(cause),
-      });
-      setSaves((s) => ({
-        ...s,
-        [recipe.doc_id]: { kind: "failed", reason: errorMessage(cause) },
-      }));
+      log.warn("save.failed", { docId, error: errorMessage(cause) });
+      show({ kind: "failed", reason: errorMessage(cause) });
     } finally {
       api?.free();
     }
@@ -381,12 +330,34 @@ export function Browse() {
           <ResultCard
             key={`${recipe.doc_id}@${recipe.revision}`}
             recipe={recipe}
-            inLibrary={local.has(recipe.doc_id)}
+            state={libraryState(recipe, local.get(recipe.doc_id))}
             save={saves[recipe.doc_id]}
             onSave={() => void save(recipe)}
           />
         ))}
       </div>
+
+      <ConfirmDialog
+        open={pending !== null}
+        title={t("replace.title")}
+        confirmLabel={t("replace.confirm")}
+        destructive
+        onCancel={() => setPending(null)}
+        onConfirm={() => {
+          setPending(null);
+          if (pending) void save(pending.recipe, pending.held.updatedAt);
+        }}
+      >
+        {pending && (
+          <p>
+            {t("replace.body", {
+              title: pending.held.title,
+              when: relativeTime(pending.held.updatedAt),
+              published: pending.recipe.title,
+            })}
+          </p>
+        )}
+      </ConfirmDialog>
 
       {!loading && !error && results.length === 0 && (
         <p className="muted">

@@ -4,6 +4,7 @@ import * as identity from "../../lib/identity";
 import type { IdentityStatus } from "../../lib/identity";
 import * as servers from "../../lib/servers";
 import type { ServerContextValue } from "../../lib/servers";
+import { getStore } from "../../lib/store";
 
 // React DOM decides whether a DOM exists when it is first imported, so the
 // DOM is registered before the dynamic imports below.
@@ -84,6 +85,25 @@ async function click(target: HTMLButtonElement) {
   await act(async () => {});
 }
 
+const held = async () => (await getStore()).bundles.get("rcp1");
+
+/** Holds a recipe published only by the account under test. */
+async function holdPublished() {
+  await (await getStore()).bundles.put({
+    docId: "rcp1",
+    kind: "recipe",
+    title: "Recipe",
+    revision: "rev1",
+    bytes: new Uint8Array([1]),
+    report: null,
+    published: true,
+    publishedTo: [{ url: "https://crisp.example", username: "ada" }],
+    revisionPublished: true,
+    importedAt: 0,
+    updatedAt: 0,
+  });
+}
+
 describe("AccountDeletion", () => {
   afterAll(async () => {
     await GlobalRegistrator.unregister();
@@ -110,6 +130,25 @@ describe("AccountDeletion", () => {
     expect(host.querySelector("[role=alert]")).toBeNull();
   });
 
+  test("what the account published is no longer held as published", async () => {
+    signedIn();
+    await holdPublished();
+    const host = await render();
+    await click(button(host, "Delete account"));
+    await click(button(host, "Sign in again and delete"));
+    // The IndexedDB write settles after `click`'s flush.
+    for (let i = 0; i < 20 && (await held())?.published; i++) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    }
+    expect(await held()).toMatchObject({
+      published: false,
+      publishedTo: [],
+      revisionPublished: false,
+    });
+  });
+
   test("a locked identity is asked to unlock instead", async () => {
     signedIn(async () => {}, "locked");
     const host = await render();
@@ -131,6 +170,7 @@ describe("AccountDeletion", () => {
   });
 
   test("says why when the server refuses, and allows a retry", async () => {
+    await holdPublished();
     signedIn(async () => {
       const error = new Error("too old");
       error.name = "CrispFailure";
@@ -145,6 +185,7 @@ describe("AccountDeletion", () => {
     const alert = host.querySelector("[role=alert]")?.textContent;
     expect(alert).toContain("Couldn’t delete the account");
     expect(alert).toContain("newer sign-in");
+    expect((await held())?.revisionPublished).toBe(true);
     expect(button(host, "Sign in again and delete").disabled).toBe(false);
   });
 });

@@ -5,7 +5,8 @@
 
 import { i18n } from "../../i18n";
 import { browse } from "../../i18n/en/browse";
-import type { SearchQuery } from "../../lib/crisp";
+import type { RemoteRecipe, SearchQuery } from "../../lib/crisp";
+import type { HeldCopy } from "../../lib/library";
 
 /** Results fetched per page. */
 export const PAGE_SIZE = 20;
@@ -95,6 +96,25 @@ export function mayHaveMore(
   limit: number = PAGE_SIZE,
 ): boolean {
   return received >= limit;
+}
+
+/**
+ * How a published recipe stands against the library: not saved, saved with
+ * nothing newer to fetch, or saved with a different revision to offer.
+ */
+export type LibraryState = "absent" | "current" | "update";
+
+/**
+ * Compares a published recipe with the copy held here. A published revision
+ * is offered when this device holds a different one that was not edited later.
+ */
+export function libraryState(
+  recipe: Pick<RemoteRecipe, "revision" | "modified_at">,
+  held: HeldCopy | undefined,
+): LibraryState {
+  if (!held) return "absent";
+  if (held.revisions.includes(recipe.revision)) return "current";
+  return recipe.modified_at >= held.modifiedAt ? "update" : "current";
 }
 
 /** A registry code the catalogue names (`browse:facet.<code>`). */

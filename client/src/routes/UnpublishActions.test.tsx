@@ -57,6 +57,7 @@ async function storedPublications() {
   const record = await (await getStore()).bundles.get("rcp1");
   return {
     published: record?.published,
+    held: record?.revisionPublished,
     to: publications(record?.publishedTo),
   };
 }
@@ -71,6 +72,7 @@ beforeEach(async () => {
     report: null,
     published: true,
     publishedTo: HERE,
+    revisionPublished: true,
     importedAt: 0,
     updatedAt: 0,
   });
@@ -158,10 +160,12 @@ describe("UnpublishActions", () => {
     await click(button(host, "Remove from server"));
     await click(button(host, "This revision"));
     expect(calls).toEqual(["unpublish:rcp1:rev1"]);
-    expect(await storedPublications()).toEqual({ published: true, to: HERE });
-    expect(host.textContent).toContain(
-      "This revision is no longer on the server",
-    );
+    await settled(host, "This revision is no longer on the server");
+    expect(await storedPublications()).toEqual({
+      published: true,
+      held: false,
+      to: HERE,
+    });
     expect(host.textContent).toContain("Your copy on this device stays");
   });
 
@@ -174,7 +178,11 @@ describe("UnpublishActions", () => {
     // The IndexedDB write settles after `click`'s flush; wait for the
     // render that follows it before reading the store back.
     await settled(host, "no longer offers your revisions");
-    expect(await storedPublications()).toEqual({ published: false, to: [] });
+    expect(await storedPublications()).toEqual({
+      published: false,
+      held: false,
+      to: [],
+    });
   });
 
   test("offers only the document when the revision is unknown", async () => {
@@ -197,7 +205,11 @@ describe("UnpublishActions", () => {
     const alert = host.querySelector("[role=alert]")?.textContent;
     expect(alert).toContain("another account published");
     expect(calls).toEqual(["unpublish:rcp1:all"]);
-    expect(await storedPublications()).toEqual({ published: true, to: HERE });
+    expect(await storedPublications()).toEqual({
+      published: true,
+      held: true,
+      to: HERE,
+    });
     expect(button(host, "All my revisions").disabled).toBe(false);
   });
 });

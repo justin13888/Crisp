@@ -150,6 +150,36 @@ export async function generateIdentity(
   );
 }
 
+/**
+ * Seals a file titled `title` with a wrapped key: a new recipe made from
+ * the content of `source`, or its next revision when the key signed it.
+ */
+export async function sealFile(
+  page: Page,
+  key: { wrappedKey: Uint8Array; passphrase: string },
+  source: Uint8Array,
+  title: string,
+  now: number,
+): Promise<Uint8Array> {
+  return page.evaluate(
+    async ({ engine, key, source, title, now }) => {
+      const m: Engine = await import(engine.module);
+      await m.default({ module_or_path: engine.wasm });
+      const signer = m.Signer.unlock(key.wrappedKey, key.passphrase);
+      const bundle = m.Bundle.open(source);
+      const draft = bundle.draft();
+      bundle.free();
+      for (const titled of [draft.meta, ...draft.recipes]) {
+        titled.title = { [draft.default_language]: title };
+      }
+      const sealed = signer.seal(draft, "Test Cook", now, source);
+      signer.free();
+      return sealed;
+    },
+    { engine: ENGINE, key, source, title, now },
+  );
+}
+
 /** What the engine reads from a `.crisp` file's summary. */
 export interface OpenedFile {
   /** The document id. */

@@ -5,6 +5,7 @@ import {
   facetCount,
   facetLabel,
   hasFilters,
+  libraryState,
   mayHaveMore,
   pageRequest,
   toggleFacet,
@@ -144,6 +145,15 @@ describe("removedFromState", () => {
     expect(
       removedFromState({ removed: { ...record, publishedTo } })?.publishedTo,
     ).toEqual(publishedTo);
+  });
+
+  test("keeps whether the held revision was published", () => {
+    const restored = (revisionPublished: unknown) =>
+      removedFromState({ removed: { ...record, revisionPublished } })
+        ?.revisionPublished;
+    expect(restored(true)).toBe(true);
+    expect(restored(false)).toBeUndefined();
+    expect(restored("yes")).toBeUndefined();
   });
 
   test("rejects anything else", () => {
@@ -297,6 +307,32 @@ describe("import pipeline", () => {
     expect(tally).toEqual({ added: 1, updated: 1, failed: 1 });
     expect(describeTally(tally)).toBe("1 added, 1 updated, 1 failed");
     expect(describeTally(tallyOutcomes([]))).toBe("Nothing imported");
+  });
+});
+
+describe("libraryState", () => {
+  const held = { revisions: ["rev1a", "rev1b"], modifiedAt: 100 };
+  const published = (revision: string, modified_at: number) =>
+    libraryState({ revision, modified_at }, held);
+
+  test("a document not held here is absent", () => {
+    expect(
+      libraryState({ revision: "rev1a", modified_at: 100 }, undefined),
+    ).toBe("absent");
+  });
+
+  test("a held revision is current, whichever recipe of the file it is", () => {
+    expect(published("rev1a", 100)).toBe("current");
+    expect(published("rev1b", 200)).toBe("current");
+  });
+
+  test("a different revision that is not older is an update", () => {
+    expect(published("rev1c", 101)).toBe("update");
+    expect(published("rev1c", 100)).toBe("update");
+  });
+
+  test("an older revision is not offered over a later edit", () => {
+    expect(published("rev1c", 99)).toBe("current");
   });
 });
 

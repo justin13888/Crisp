@@ -45,6 +45,11 @@ export interface BundleRecord {
    * on records that were never published from this device.
    */
   publishedTo?: unknown;
+  /**
+   * Whether the file held here, rather than some other revision of its
+   * document, is known to be published. A withdrawal from a server clears it.
+   */
+  revisionPublished?: boolean;
   /** When the bundle entered the library (epoch ms). */
   importedAt: number;
   /** When the record last changed (epoch ms). */

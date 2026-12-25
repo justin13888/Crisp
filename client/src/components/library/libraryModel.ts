@@ -134,6 +134,7 @@ export function removedFromState(state: unknown): BundleRecord | null {
     report: r["report"],
     published,
     publishedTo: r["publishedTo"],
+    ...(r["revisionPublished"] === true ? { revisionPublished: true } : {}),
     importedAt,
     updatedAt,
   };
