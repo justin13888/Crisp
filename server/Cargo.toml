@@ -41,8 +41,12 @@ kynos = { git = "https://github.com/getkono/kynos", rev = "4e9c74921f0ff17dd18f4
 # client is left out (`default-features = false`): `reqwest`, already in the
 # tree for `crisp-mcp`, is wrapped in a mockable transport instead. `ml-dsa`
 # verifies ML-DSA-65 provider keys (RFC 9964), which the library lacks.
+# `reqwest` brings rustls's `aws-lc-rs` provider beside the `ring` one the
+# database driver enables, and rustls picks no default between two: `rustls`
+# is named here so boot installs one (`install_crypto_provider`).
 openidconnect = { version = "4.1.0", default-features = false }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std"] }
 ml-dsa = { version = "0.1.2", default-features = false }
 base64 = "0.22.1"
 
@@ -85,7 +89,7 @@ kynos = { git = "https://github.com/getkono/kynos", rev = "4e9c74921f0ff17dd18f4
     "trace",
     "test-util",
 ] }
-# The mock OIDC provider's signing keys (`tests/common/provider.rs`).
+# The mock OIDC provider's signing keys (`tests/oidc/provider.rs`).
 ed25519-dalek = "3.0.0"
 ml-dsa = "0.1.2"
 # A paused clock, for the provider's cooldowns.

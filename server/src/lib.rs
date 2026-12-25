@@ -77,6 +77,18 @@ use crate::storage::{PgStorage, Storage};
 /// How long in-flight requests may drain after a shutdown signal.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Makes `aws-lc-rs` the process's rustls provider, unless one is installed.
+///
+/// The binary links two (`ring` for PostgreSQL, `aws-lc-rs` for the OpenID
+/// Connect provider), and rustls panics rather than choose where a caller
+/// asks for the default, as the driver's `sslmode=verify-ca` does. So it must
+/// run before the first connection.
+fn install_crypto_provider() {
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let installed = provider.install_default().is_ok();
+    tracing::debug!(installed, "rustls default provider: aws-lc-rs");
+}
+
 /// Boots the server: loads configuration, connects to PostgreSQL, applies
 /// pending migrations under the migration advisory lock (so replicas
 /// starting together serialise; see [`db::migrate`]), keeps its rate-limit
@@ -101,6 +113,7 @@ pub async fn run() -> eyre::Result<()> {
     let config = Arc::new(Config::from_env()?);
     tracing::info!(bind = %config.bind_addr, "starting crisp-server");
     config.moderation.log_startup();
+    install_crypto_provider();
 
     let pool = &config.database;
     tracing::info!(

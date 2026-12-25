@@ -1030,6 +1030,7 @@ dependencies = [
  "prometheus-client",
  "rand 0.10.3",
  "reqwest",
+ "rustls",
  "sea-orm",
  "sea-orm-migration",
  "serde",
