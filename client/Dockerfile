@@ -2,10 +2,11 @@
 # engine is built from core/ and wasm/).
 #   podman build -f client/Dockerfile .     # or: just image-web
 #
-# Base image policy: release tags, not digests, as in server/Dockerfile.
+# Base image policy: release tags, not digests, as in server/Dockerfile. The
+# names are fully qualified because podman resolves `oven/bun` only by asking.
 
 # --- The engine: crisp-wasm, built as `just wasm` builds it ---
-FROM rust:1-slim-bookworm AS engine
+FROM docker.io/library/rust:1-slim-bookworm AS engine
 WORKDIR /workspace
 RUN rustup target add wasm32-unknown-unknown
 
@@ -33,7 +34,7 @@ RUN cargo build --locked -p crisp-wasm --target wasm32-unknown-unknown --profile
         target/wasm32-unknown-unknown/wasm-release/crisp_wasm.wasm
 
 # --- The web app ---
-FROM oven/bun:1-slim AS app
+FROM docker.io/oven/bun:1-slim AS app
 WORKDIR /workspace/client
 COPY client/package.json client/bun.lock ./
 RUN bun install --frozen-lockfile
@@ -42,7 +43,7 @@ COPY --from=engine /crisp-wasm/ public/crisp-wasm/
 RUN bun run build
 
 # --- The static server ---
-FROM nginx:stable-alpine
+FROM docker.io/library/nginx:stable-alpine
 COPY client/nginx.conf /etc/nginx/nginx.conf
 COPY --from=app /workspace/client/dist/ /srv/crisp/
 # The image's nginx user, as a number so a pod's `runAsNonRoot: true` can
