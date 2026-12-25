@@ -41,6 +41,12 @@ deps = "none"
 name = "ingredients"
 command = ["just", "ingredients-check"]
 
+# Checks see an allowlist of the job's environment. The PostgreSQL tests need
+# this one, and `pass` refuses DATABASE_URL names; it is a throwaway service
+# container's address, not a credential.
+[env]
+pass-secrets = ["CRISP_TEST_DATABASE_URL"]
+
 [baseline]
 # `biome ci` also enforces biome's assist actions (import/export sorting),
 # which ci.yml's `biome format .` and `biome lint .` do not run; 19 such
