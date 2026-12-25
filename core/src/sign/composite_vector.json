@@ -1,5 +1,5 @@
 {
- "source": "draft-ietf-lamps-pq-composite-sigs-19, Appendix E",
+ "source": "RFC 10073, Appendix E",
  "tcId": "id-MLDSA65-Ed25519-SHA512",
  "m": "The quick brown fox jumps over the lazy dog.",
  "ctx": "The lethargic, colorless dog sat beneath the energetic, stationary fox.",

@@ -1,8 +1,7 @@
 //! Composite ML-DSA `id-MLDSA65-Ed25519-SHA512` sign and verify.
 //!
-//! This is the construction of `draft-ietf-lamps-pq-composite-sigs-19`
-//! (§2.2, §3.2, §3.3), pinned here and checked against that draft's
-//! Appendix E test vector:
+//! This is the construction of RFC 10073 (§2.2, §3.2, §3.3), pinned here and
+//! checked against that RFC's Appendix E test vector:
 //!
 //! ```text
 //! M'       = Prefix || Label || len(ctx) || ctx || SHA-512(M)
@@ -162,7 +161,7 @@ mod tests {
     use super::*;
     use crate::sign::keys::SecretKeySet;
 
-    /// The draft's Appendix E vector for `id-MLDSA65-Ed25519-SHA512`.
+    /// The Appendix E vector of RFC 10073 for `id-MLDSA65-Ed25519-SHA512`.
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Vector {
@@ -194,7 +193,7 @@ mod tests {
     }
 
     #[test]
-    fn verifies_the_draft_test_vector() {
+    fn verifies_the_rfc_10073_test_vector() {
         let v = vector();
         let keyset = vector_keyset(&v);
         verify_composite(&keyset, v.m.as_bytes(), &hex(&v.s)).expect("empty-ctx vector");
@@ -210,7 +209,7 @@ mod tests {
     }
 
     #[test]
-    fn the_draft_private_key_reproduces_its_public_key_and_signs_interoperably() {
+    fn the_rfc_10073_private_key_reproduces_its_public_key_and_signs_interoperably() {
         let v = vector();
         let sk = hex(&v.sk);
         let secret = SecretKeySet::from_components(

@@ -51,9 +51,11 @@ impl Default for Limits {
 
 impl Limits {
     /// A generated client for `url` whose every request is bounded by these
-    /// limits.
+    /// limits. Over HTTPS it accepts TLS 1.3 only: no earlier version can
+    /// negotiate the post-quantum hybrid key exchange.
     pub(super) fn client(&self, url: &str) -> Result<api::Client, GatewayError> {
         let http = reqwest::Client::builder()
+            .tls_version_min(reqwest::tls::Version::TLS_1_3)
             .build()
             .map_err(|e| GatewayError(format!("could not start the HTTP client: {e}")))?;
         let backend = BoundedBackend::new(

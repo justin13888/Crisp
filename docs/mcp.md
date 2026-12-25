@@ -93,6 +93,12 @@ not parse, or one with no host is refused too. `crisp-mcp` checks this when
 it starts and exits with an error naming the variable; there is no override.
 A public Crisp server is always reached through its TLS-terminating ingress.
 
+Over HTTPS, `crisp-mcp` accepts TLS 1.3 only, so the server or the ingress in
+front of it must offer TLS 1.3. One that stops at TLS 1.2 is refused while
+connecting, and every tool call that needs the server fails; there is no
+override. `crisp-mcp` offers the post-quantum hybrid key exchange
+X25519MLKEM768 first, but does not require it.
+
 Every request to the server (signing in, publishing, downloading, and
 searching) must finish within 2 minutes, from connecting until the last byte
 of the answer arrives. A response may be at most 64 MiB, the format's limit

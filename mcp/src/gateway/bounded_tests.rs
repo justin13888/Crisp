@@ -145,6 +145,71 @@ fn the_default_limits_are_the_documented_constants() {
     );
 }
 
+/// The TLS ClientHello a connection opened with.
+struct Hello {
+    /// The key-exchange groups offered, in the order the client prefers them.
+    groups: Vec<rustls::NamedGroup>,
+    /// The bytes on the wire, for what rustls's acceptor does not expose.
+    wire: Vec<u8>,
+}
+
+/// Reads the ClientHello `stream` opens with.
+async fn read_hello(mut stream: TcpStream) -> Hello {
+    let mut acceptor = rustls::server::Acceptor::default();
+    let mut wire = Vec::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        let read = stream.read(&mut buffer).await.expect("reads");
+        assert!(read > 0, "the connection ended before its ClientHello");
+        let mut received = &buffer[..read];
+        wire.extend_from_slice(received);
+        while !received.is_empty() {
+            acceptor.read_tls(&mut received).expect("takes TLS bytes");
+        }
+        let accepted = acceptor.accept().map_err(|(error, _)| error);
+        if let Some(accepted) = accepted.expect("a valid ClientHello") {
+            let hello = accepted.client_hello();
+            let groups = hello.named_groups().expect("offers groups").to_vec();
+            return Hello { groups, wire };
+        }
+    }
+}
+
+/// The ClientHello the gateway's own client sends to an `https` server.
+async fn gateway_hello() -> Hello {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
+    let url = format!("https://{}", listener.local_addr().expect("address"));
+    let hello = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.expect("accepts");
+        read_hello(stream).await
+    });
+    // The server hangs up after the ClientHello, so the request itself fails.
+    let refused = gateway(url, Signer::new(None)).download("rcp1x").await;
+    assert!(refused.is_err());
+    hello.await.expect("reads the ClientHello")
+}
+
+#[tokio::test]
+async fn tls_offers_version_1_3_only() {
+    // The whole `supported_versions` extension (RFC 8446, section 4.2.1):
+    // type 43, 3 bytes long, holding a 2-byte list of the one version 0x0304.
+    const TLS_1_3_ONLY: [u8; 7] = [0x00, 0x2b, 0x00, 0x03, 0x02, 0x03, 0x04];
+    let hello = gateway_hello().await;
+    assert!(
+        hello.wire.windows(7).any(|bytes| bytes == TLS_1_3_ONLY),
+        "{:02x?}",
+        hello.wire
+    );
+}
+
+#[tokio::test]
+async fn tls_offers_the_post_quantum_hybrid_key_exchange_first() {
+    let groups = gateway_hello().await.groups;
+    assert_eq!(groups.first(), Some(&rustls::NamedGroup::X25519MLKEM768));
+    // Preferred, not required: a server without the hybrid can still connect.
+    assert!(groups.contains(&rustls::NamedGroup::X25519), "{groups:?}");
+}
+
 #[tokio::test]
 async fn a_response_within_the_cap_downloads() {
     static ROUTES: [(&str, Reply); 1] = [(BUNDLE, Reply::Body(b"bundle", BINARY))];

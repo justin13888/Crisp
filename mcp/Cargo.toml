@@ -35,6 +35,9 @@ bytes = "1.12.1"
 http = "1.4.2"
 http-body = "1.0.1"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+# `reqwest`'s TLS. Named here for `prefer-post-quantum`, which `reqwest` leaves
+# off: with it, the hybrid X25519MLKEM768 key exchange is offered first.
+rustls = { version = "0.23.46", default-features = false, features = ["prefer-post-quantum", "std"] }
 secrecy = "0.10.3"
 tempfile = "3"
 zeroize = "1.8.2"
