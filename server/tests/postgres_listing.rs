@@ -19,7 +19,7 @@ use crisp_core::sign::SecretKeySet;
 use crisp_server::db::Migrator;
 use crisp_server::search::RecipePage;
 use crisp_server::state::App;
-use crisp_server::storage::{PgStorage, Storage};
+use crisp_server::storage::{NewTakedown, PgStorage, Storage, TakeDown};
 use kynos::http::StatusCode;
 use kynos::test::TestClient;
 use pg::{connect, fresh_identity, log_in};
@@ -29,6 +29,7 @@ use sea_orm_migration::MigratorTrait;
 /// A signed-in author and a cuisine tag no other run uses.
 struct Author {
     client: TestClient<App>,
+    storage: Arc<dyn Storage>,
     keys: SecretKeySet,
     token: String,
     tag: String,
@@ -38,14 +39,15 @@ impl Author {
     /// Registers a fresh author with the real router over `storage`.
     async fn over(storage: Arc<dyn Storage>) -> Self {
         let config = test_config();
-        let service = crisp_server::router(&config.http)
-            .build(App::new(storage, Arc::new(platform()), Arc::new(config)))
-            .expect("router builds");
+        let router = crisp_server::router(&config.http);
+        let app = App::new(storage.clone(), Arc::new(platform()), Arc::new(config));
+        let service = router.build(app).expect("router builds");
         let client = TestClient::new(service);
         let (keys, username) = fresh_identity();
         let token = log_in(&client, &keys, &username).await;
         Self {
             client,
+            storage,
             keys,
             token,
             tag: format!("cuisine-{username}"),
@@ -118,6 +120,22 @@ impl Author {
         location.to_owned()
     }
 
+    /// Takes down the one revision stored at `path`.
+    async fn take_down(&self, path: &str) {
+        let mut segments = path.rsplit('/').map(str::to_owned);
+        let revision = segments.next();
+        let takedown = NewTakedown {
+            actor: "usr1admin".into(),
+            doc_id: segments.next().expect("a document id"),
+            revision,
+            reason: "copyright".into(),
+            report_id: None,
+            at: now(),
+        };
+        let outcome = self.storage.take_down(takedown).await.expect("take down");
+        assert!(matches!(outcome, TakeDown::Removed { .. }), "{outcome:?}");
+    }
+
     /// The titles listed at `path`, in order.
     async fn titles(&self, path: &str) -> Vec<String> {
         let response = self.client.get(path).send().await;
@@ -140,7 +158,7 @@ fn recent() -> u64 {
 }
 
 /// A revision takes its predecessor's place, pages count documents, and an
-/// unpublished revision gives the place back.
+/// unpublished or taken-down revision gives the place back.
 async fn each_document_is_listed_once(author: &Author) {
     let base = recent();
     let eggs = author.recipe("Soft-boiled eggs", base);
@@ -151,7 +169,7 @@ async fn each_document_is_listed_once(author: &Author) {
     // Published within a second or two of the first, so the order they were
     // stored in decides, not the clock.
     let jammy = author.revised(&eggs, "Jammy eggs", base + 20);
-    author.publish(&jammy).await;
+    let middle = author.publish(&jammy).await;
     let hard = author.revised(&jammy, "Hard eggs", base + 30);
     let latest = author.publish(&hard).await;
     assert_eq!(author.search("").await, ["Hard eggs", "Toast"]);
@@ -164,6 +182,8 @@ async fn each_document_is_listed_once(author: &Author) {
     let response = withdrawn.send().await;
     response.assert_status(StatusCode::NO_CONTENT);
     assert_eq!(author.search("").await, ["Jammy eggs", "Toast"]);
+    author.take_down(&middle).await;
+    assert_eq!(author.search("").await, ["Toast", "Soft-boiled eggs"]);
     author.client.assert_conformance();
 }
 
