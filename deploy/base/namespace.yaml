@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: crisp
+  labels:
+    # The API server refuses a pod here that runs as root or asks for privileges.
+    pod-security.kubernetes.io/enforce: restricted

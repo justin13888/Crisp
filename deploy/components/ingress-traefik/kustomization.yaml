@@ -1,0 +1,13 @@
+# One hostname through Traefik 3.5 or later: /api to crisp-server, everything
+# else to crisp-web. An overlay sets the host. Traefik is expected in the
+# `traefik` namespace: patch the NetworkPolicy where it runs in another (k3s
+# runs it in `kube-system`).
+#
+# The namespace is part of the annotation values in ingress.yaml.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+namespace: crisp
+resources:
+  - ingress.yaml
+  - traefik.yaml
+  - network-policy.yaml

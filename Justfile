@@ -37,7 +37,7 @@ test:
 file-size:
     python3 -B scripts/check-file-size.py
 
-# Test the file-size gate itself
+# Test the file-size and manifest gates themselves
 file-size-test:
     python3 -B -m unittest discover -s scripts
 
@@ -65,7 +65,8 @@ mutants base="origin/master" *args="":
         echo "No Rust changes since {{base}}: nothing to mutate."
         exit 0
     fi
-    cargo mutants --workspace --in-diff "$diff" {{args}}
+    # crisp-smoke is itself a test, which only `just smoke` runs.
+    cargo mutants --workspace --exclude 'tools/smoke/**' --in-diff "$diff" {{args}}
 
 # Build the client engine (crisp-wasm) and its TypeScript declarations.
 # Needs `rustup target add wasm32-unknown-unknown` and wasm-bindgen-cli at the
@@ -134,6 +135,25 @@ image-context-check:
     {{container_engine}} build -q -o "type=local,dest=$work/out" -f "$work/Dockerfile" "$work/context"
     diff <(printf '%s\n' "${sent[@]}" | sort) <(cd "$work/out" && find . -type f | sed 's|^\./||' | sort)
     echo "The build context holds only what .dockerignore names."
+
+# --- Kubernetes manifests (deploy/) ---
+
+# Needs only the container engine and network access, for the schemas. Name
+# overlays of your own to check them too (`just manifests-check deploy/overlays/mine`).
+# Render and validate every supported combination of the manifests
+manifests-check *overlays="":
+    CONTAINER_ENGINE={{container_engine}} python3 -B scripts/check_manifests.py {{overlays}}
+
+# --- The whole stack ---
+
+# Both images, PostgreSQL, a mock OIDC provider, and the real crisp-mcp, on
+# loopback only and removed afterwards (scripts/smoke.sh).
+# Build the images, run the whole stack, and drive it as its users would
+smoke: image-server image-web smoke-run
+
+# The same with the images there are
+smoke-run:
+    CONTAINER_ENGINE={{container_engine}} scripts/smoke.sh
 
 # --- Generated artifacts ---
 

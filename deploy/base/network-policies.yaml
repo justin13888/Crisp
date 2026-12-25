@@ -1,0 +1,25 @@
+# Nothing reaches either app until a component admits it: an ingress component
+# opens the `http` ports to its controller, and pod-monitor the metrics port to
+# the scraper. Policies add up, so none of them edits these.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: crisp-server
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: crisp-server
+  # Egress stays open: the server calls PostgreSQL and the OpenID Connect
+  # provider, whose addresses only the operator knows.
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: crisp-web
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: crisp-web
+  # Static files: it never opens a connection of its own.
+  policyTypes: [Ingress, Egress]

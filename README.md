@@ -27,9 +27,11 @@ as-is; a Crisp server can endorse and index them, but nothing needs one.
 | [`mcp/`](mcp/) | `crisp-mcp` — an MCP server that lets an LLM write, edit, sign, store, and publish recipes ([docs/mcp.md](docs/mcp.md)) | Rust, [rmcp](https://crates.io/crates/rmcp) |
 | [`client/`](client/) | The web app — a thin UI over `crisp-wasm` | React, TypeScript, rsbuild, Bun |
 | [`tools/ingredients/`](tools/ingredients/) | `crisp-ingredients` — regenerates the ingredient index in [`spec/ingredients/`](spec/ingredients/) from pinned open data and committed rules ([design](docs/ingredient-index.md)) | Rust |
+| [`tools/smoke/`](tools/smoke/) | `crisp-smoke` — drives the whole running stack as its users would (`just smoke`) | Rust |
+| [`deploy/`](deploy/) | Kubernetes manifests for the server, the web app, PostgreSQL, and the ingress ([docs/deployment.md](docs/deployment.md)) | Kustomize |
 
-`core`, `server`, `wasm`, and `mcp` form a Cargo workspace; `client` is toolchained
-with Bun. The server's OpenAPI document is generated from its routes and the
+`core`, `server`, `wasm`, `mcp`, and the crates in `tools/` form a Cargo
+workspace; `client` is toolchained with Bun. The server's OpenAPI document is generated from its routes and the
 client is generated from that document, so the two cannot drift.
 
 ## Prerequisites
@@ -62,8 +64,9 @@ just dev                             # PostgreSQL via Compose + the server on :8
 database credentials, publish PostgreSQL on the host, and put nothing in
 front of the server. A public server runs only as a container on Kubernetes
 behind an ingress that terminates TLS: follow
-[`docs/deployment.md`](docs/deployment.md), which covers the image, the
-Deployment, Service, NetworkPolicy, and Ingress or Gateway API manifests,
+[`docs/deployment.md`](docs/deployment.md), which covers the images, the
+Kustomize manifests in [`deploy/`](deploy/), a
+[private server step by step](docs/deployment.md#a-private-server-step-by-step),
 secrets, platform-key custody, backups, migrations, and incident runbooks.
 What a public server defends against, and how, is in
 [`docs/threat-model.md`](docs/threat-model.md).
@@ -161,77 +164,19 @@ wrote names the client, unless that address is itself trusted, in which case
 the next element to its left is read. Anything further left was written by
 the client and is ignored, so a client cannot choose the address it is
 limited by. This holds only while nothing but the ingress can reach the
-server: the NetworkPolicy in the deployment guide admits only the
+server: the NetworkPolicies in `deploy/` admit only the
 controller's namespace, and the Service is `ClusterIP`. Trust nothing wider
 than the pod CIDR. The startup log line `client addresses` prints the policy
 and header in force.
 
-**Traefik** (an `Ingress`; Traefik writes the client's address into
-`X-Forwarded-For` and ignores a client's own unless configured to trust it):
+[`deploy/`](deploy/) routes one hostname through Traefik or a Gateway API
+implementation, `/api` to the server and the rest to the web app
+([how](docs/deployment.md#first-deployment)).
 
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: crisp-server
-  namespace: crisp
-  annotations:
-    traefik.ingress.kubernetes.io/router.entrypoints: websecure
-    traefik.ingress.kubernetes.io/router.tls: "true"
-    # HSTS and a 17 MiB buffered body cap (Middleware resources in docs/deployment.md).
-    traefik.ingress.kubernetes.io/router.middlewares: crisp-crisp-hsts@kubernetescrd,crisp-crisp-body@kubernetescrd
-spec:
-  ingressClassName: traefik
-  tls:
-    - hosts: [api.example.com]
-      secretName: api-example-com-tls
-  rules:
-    - host: api.example.com
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: crisp-server
-                port:
-                  name: http
-```
-
-**Gateway API** (any conformant implementation; HTTP/1.1 to the backend,
-since the Service port's `appProtocol` is `http`, not `kubernetes.io/h2c`):
-
-```yaml
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata:
-  name: crisp-server
-  namespace: crisp
-spec:
-  parentRefs:
-    - name: public            # a Gateway whose HTTPS listener terminates TLS
-      namespace: gateway
-      sectionName: https
-  hostnames: [api.example.com]
-  rules:
-    - backendRefs:
-        - name: crisp-server
-          port: 80
-      timeouts:
-        request: 120s
-      filters:
-        - type: ResponseHeaderModifier
-          responseHeaderModifier:
-            set:
-              - name: Strict-Transport-Security
-                value: max-age=31536000; includeSubDomains
-```
-
-Both allow a little more than `CRISP_MAX_BUNDLE_BYTES` (16 MiB) so an
-oversized upload reaches the server and gets its documented `413`
-`application/problem+json` answer (Gateway API sets the body cap through the
-implementation's own policy). Per-client connection limits and address bans,
-where you want them, also belong in the ingress.
+Whatever terminates TLS should allow a little more than
+`CRISP_MAX_BUNDLE_BYTES` (16 MiB), so an oversized upload reaches the server
+and gets its documented `413` `application/problem+json` answer. Per-client
+connection limits and address bans, where you want them, also belong there.
 
 ## Writing your first recipe
 
@@ -279,6 +224,8 @@ see [docs/mcp.md](docs/mcp.md).
 | `just compliance` | Regenerate the compliance suite in `spec/compliance/` |
 | `just ingredients` / `just ingredients-check` | Regenerate the ingredient index in `spec/ingredients/` / fail if it is stale |
 | `just coverage` | Rust coverage report |
+| `just manifests-check` | Render and validate every supported combination of `deploy/` |
+| `just smoke` | Build both images, run the whole stack in containers, and drive it through the web API and `crisp-mcp` |
 | `just dev` | PostgreSQL + the server |
 | `bun test` / `bun run typecheck` / `bun run build` (in `client/`) | Client unit tests, types, production build |
 | `bun x biome format .` / `bun x biome lint .` (in `client/`) | Client formatting and lint |

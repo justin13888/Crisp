@@ -1,0 +1,32 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: crisp
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.tls.options: crisp-crisp@kubernetescrd
+    traefik.ingress.kubernetes.io/router.middlewares: crisp-crisp-hsts@kubernetescrd,crisp-crisp-body@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [crisp.example.com]
+      secretName: crisp-tls            # e.g. issued by cert-manager
+  rules:
+    - host: crisp.example.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: crisp-server
+                port:
+                  name: http
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: crisp-web
+                port:
+                  name: http

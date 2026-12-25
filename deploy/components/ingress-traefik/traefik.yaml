@@ -1,0 +1,32 @@
+apiVersion: traefik.io/v1alpha1
+kind: TLSOption
+metadata:
+  name: crisp
+spec:
+  minVersion: VersionTLS13
+  # The post-quantum hybrid is preferred; the other two keep clients without it
+  # connecting. Remove them to require it. Traefik takes the preference from
+  # Go, which puts the hybrid first, and not from the order here.
+  curvePreferences:
+    - X25519MLKEM768
+    - X25519
+    - CurveP256
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: crisp-hsts
+spec:
+  headers:
+    stsSeconds: 31536000
+    stsIncludeSubdomains: true
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: crisp-body
+spec:
+  # Reads the whole body before forwarding it, and caps it at 17 MiB: a little
+  # above CRISP_MAX_BUNDLE_BYTES, so the server's own 413 reaches the client.
+  buffering:
+    maxRequestBodyBytes: 17825792

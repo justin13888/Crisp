@@ -1,0 +1,28 @@
+# crisp-server and crisp-web, private by default: sign-in goes through an
+# OpenID Connect provider, reads need an account, and no pod accepts a
+# connection until a component admits one. Do not apply this alone: an overlay
+# (../overlays/example) adds a database, a way in, and your own values.
+#
+# It names one Secret, `crisp-server`, and contains none
+# (docs/deployment.md, "Secrets and configuration").
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: crisp
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: crisp
+resources:
+  - namespace.yaml
+  - server.yaml
+  - web.yaml
+  - network-policies.yaml
+# Generated, so its name carries a hash of its content and a changed value
+# rolls the pods by itself. An overlay changes values with `behavior: merge`.
+configMapGenerator:
+  - name: crisp-server
+    envs: [server.env]
+images:
+  - name: ghcr.io/justin13888/crisp-server
+    newTag: 0.1.0
+  - name: ghcr.io/justin13888/crisp-web
+    newTag: 0.1.0

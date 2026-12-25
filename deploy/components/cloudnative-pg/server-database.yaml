@@ -1,0 +1,18 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: crisp-server
+spec:
+  template:
+    spec:
+      containers:
+        - name: server
+          env:
+            # Written by the operator, which also rotates it.
+            - name: CRISP_DB_APP_URI
+              valueFrom:
+                secretKeyRef:
+                  name: crisp-db-app
+                  key: uri
+            - name: CRISP_DATABASE_URL
+              value: $(CRISP_DB_APP_URI)?sslmode=require
