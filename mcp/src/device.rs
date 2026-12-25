@@ -248,6 +248,9 @@ mod tests {
         // A directory cannot be made under a file.
         let error = refused(&device(&path.join("device.key")));
         assert!(error.contains("could not create"), "{error}");
+        // Nor a finished key be moved to a name no file system takes.
+        let error = refused(&device(&dir.path().join("x".repeat(300))));
+        assert!(error.contains("could not create"), "{error}");
         assert!(format!("{nowhere:?}").contains("laptop"));
     }
 }
