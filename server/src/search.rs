@@ -2,9 +2,10 @@
 //!
 //! Both endpoints read only the denormalized `recipes_index` table and which
 //! revision of a document is its latest, so a search never opens a stored
-//! bundle. Each document is one result, by its latest revision. `GET /api/v1/recipes` is a newest-first
-//! browse; `GET /api/v1/search` adds a PostgreSQL `tsvector` text match and
-//! cuisine / course / diet / allergen-free / language / ingredient facets.
+//! bundle. Each document is one result, by its latest revision.
+//! `GET /api/v1/recipes` is a newest-first browse; `GET /api/v1/search` adds
+//! a PostgreSQL `tsvector` text match and cuisine / course / diet /
+//! allergen-free / language / ingredient facets.
 //! The ingredient facet rolls up the embedded ingredient index's hierarchy
 //! at query time ([`expand_ingredient`]).
 //!
