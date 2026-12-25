@@ -117,6 +117,17 @@ export function libraryState(
   return recipe.modified_at >= held.modifiedAt ? "update" : "current";
 }
 
+/**
+ * The revision to download for a published recipe: its own, or `null` for
+ * the document's latest. A document that is not named by its recipe is a book
+ * (spec §11.1, C3), and a server stores no book under a recipe's revision.
+ */
+export function downloadRevision(
+  recipe: Pick<RemoteRecipe, "doc_id" | "recipe_id" | "revision">,
+): string | null {
+  return recipe.doc_id === recipe.recipe_id ? recipe.revision : null;
+}
+
 /** A registry code the catalogue names (`browse:facet.<code>`). */
 type RegistryCode = keyof typeof browse extends infer K
   ? K extends `facet.${infer C}`
