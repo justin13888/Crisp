@@ -3,7 +3,9 @@
 This guide covers running `crisp-server` in production: the supported
 topology, the protocol it speaks, secrets, the platform endorsement key,
 backups, migrations, scaling, observability, and upgrades. It ends with
-runbooks for the incidents that need one. For local development use
+runbooks for the incidents that need one. The manifests are in
+[`deploy/`](../deploy/); to run a server for yourself and people you know,
+start at [A private server, step by step](#a-private-server-step-by-step). For local development use
 `just dev` and the development [`compose.yaml`](../compose.yaml) instead;
 neither is safe on a reachable host, and neither is a production path.
 
@@ -58,7 +60,7 @@ above, and none is supported:
   `LoadBalancer` Service, `hostNetwork` or `hostPort`, a published container
   port on a host, or `kubectl port-forward --address 0.0.0.0`;
 - binding `CRISP_BIND_ADDR` to `0.0.0.0` anywhere but a pod network (the
-  code default is loopback; the image and the ConfigMap below set
+  code default is loopback; the image and the ConfigMap set
   `0.0.0.0:8080`, which is right inside a pod, and only there);
 - trusting a proxy range broader than the network the ingress connects from:
   `CRISP_TRUSTED_PROXIES` is the pod CIDR, never `10.0.0.0/8` or the like
@@ -85,7 +87,7 @@ Why HTTP/1.1 rather than h2c for the upstream hop:
   (Traefik's `h2c` scheme, the `kubernetes.io/h2c` `appProtocol`, or an
   Envoy/HAProxy cluster option), and some controllers have no h2c upstream
   at all.
-- It needs no per-Service configuration: the Service below declares
+- It needs no per-Service configuration: the Service declares
   `appProtocol: http` only to make the choice explicit.
 - Keep-alive connection reuse gives the ingress the benefit h2c's
   multiplexing would on a low-latency in-cluster hop: the controller keeps a
@@ -98,11 +100,15 @@ Each HTTP/1.1 connection carries one request at a time, so
 
 ## Cluster prerequisites
 
-- A Kubernetes cluster with a NetworkPolicy-enforcing CNI (Calico, Cilium, …).
-- An ingress controller or Gateway API implementation with certificates
-  (e.g. cert-manager with ACME), and a DNS name for the API.
-- A container registry the cluster can pull from.
-- PostgreSQL 17, reachable from the `crisp` namespace.
+- A Kubernetes cluster, 1.30 or later, with a NetworkPolicy-enforcing CNI
+  (Calico, Cilium, …), and `kubectl`.
+- An ingress controller (Traefik 3.5 or later for the component in `deploy/`)
+  or a Gateway API implementation, with certificates (e.g. cert-manager with
+  ACME), and a DNS name.
+- PostgreSQL 17, reachable from the `crisp` namespace, or the
+  [CloudNativePG](https://cloudnative-pg.io) operator and its
+  [Barman Cloud plugin](https://cloudnative-pg.io/plugin-barman-cloud/) (which
+  needs cert-manager), both in the `cnpg-system` namespace, to run one.
 - Off-cluster storage for backups (object storage or another machine).
 - A secret store for the platform seed outside the cluster (a password
   manager vault, a cloud secret manager, or an offline copy; see
@@ -116,19 +122,30 @@ The server is configured entirely through environment variables, in the
 ConfigMap. The full variable list is in the
 [README](../README.md#server-configuration).
 
-**The Secret** holds `CRISP_DATABASE_URL` and `CRISP_PLATFORM_SEED` (and,
-during a rotation, `CRISP_PLATFORM_RETIRED_SEEDS`; on a
-[private server](#private-servers), `CRISP_OIDC_CLIENT_SECRET`). Create it from values read
-off the terminal, so neither reaches shell history or a process's arguments:
+**The Secret**, named `crisp-server`, holds:
+
+| Key | When |
+| --- | --- |
+| `CRISP_PLATFORM_SEED` | always |
+| `CRISP_OIDC_CLIENT_SECRET` | on a [private server](#private-servers), which `deploy/` is unless you change it |
+| `CRISP_DATABASE_URL` | unless the `cloudnative-pg` component supplies the database |
+| `CRISP_PLATFORM_RETIRED_SEEDS` | during a [rotation](#rotation-policy) |
+
+No manifest contains it. Create it from values read off the terminal, so none
+reaches shell history or a process's arguments:
 
 ```bash
-kubectl create namespace crisp
-read -rs seed   # the platform seed from your secret store (openssl rand -hex 32, generated once)
-read -rs url    # postgresql://crisp:…@db.example.internal:5432/crisp?sslmode=require
+kubectl apply -f deploy/base/namespace.yaml
+read -rs seed     # the platform seed from your secret store (openssl rand -hex 32, generated once)
+read -rs client   # the client secret from your OpenID Connect provider
+read -rs url      # postgresql://crisp:…@db.example.internal:5432/crisp?sslmode=require
 kubectl -n crisp create secret generic crisp-server --from-env-file=<(
-  printf 'CRISP_PLATFORM_SEED=%s\nCRISP_DATABASE_URL=%s\n' "$seed" "$url")
-unset seed url
+  printf 'CRISP_PLATFORM_SEED=%s\nCRISP_OIDC_CLIENT_SECRET=%s\n' "$seed" "$client"
+  [ -z "$url" ] || printf 'CRISP_DATABASE_URL=%s\n' "$url")
+unset seed client url
 ```
+
+Press Enter at the last prompt when CloudNativePG runs the database.
 
 Restrict `get`/`list` on Secrets in the namespace to the operators who can
 deploy (anyone who can read the Secret, or exec into the pod, holds the
@@ -136,31 +153,27 @@ seed), and keep Secrets encrypted at rest. A Secret synced from an external
 manager (External Secrets Operator, the Secrets Store CSI driver) works the
 same way, as long as it is named `crisp-server` and carries these keys.
 
-**The ConfigMap** holds the rest. A public server sets at least these:
+**The ConfigMap** holds the rest. [`deploy/base/server.env`](../deploy/base/server.env)
+is its content, and an overlay replaces values in it, as
+[the example](../deploy/overlays/example/kustomization.yaml) does with
+`behavior: merge`. Set at least the hostname (`CRISP_OIDC_REDIRECT_URL`,
+`CRISP_ALLOWED_ORIGINS`), the provider (`CRISP_OIDC_ISSUER`,
+`CRISP_OIDC_CLIENT_ID`), and the pod CIDR (`CRISP_TRUSTED_PROXIES`; see
+[Client addresses](#client-addresses)).
 
-```yaml
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: crisp-server
-  namespace: crisp
-data:
-  CRISP_BIND_ADDR: "0.0.0.0:8080"           # the pod network; the Service routes to it
-  CRISP_ALLOWED_ORIGINS: "https://app.example.com"
-  CRISP_TRUSTED_PROXIES: "10.244.0.0/16"     # the pod CIDR; see "Client addresses"
-  CRISP_METRICS_BIND_ADDR: "0.0.0.0:9464"   # for the in-cluster scraper; see "Observability"
-  CRISP_LOG_FORMAT: "json"
-  # Moderation (docs/public-server-policy.md, §4); a public server sets all three:
-  CRISP_ADMIN_USR_IDS: "usr1..."
-  CRISP_ABUSE_CONTACT: "mailto:abuse@example.com"
-  CRISP_TERMS_URL: "https://example.com/terms"
-  # Optional, defaults shown in the README: CRISP_MAX_BUNDLE_BYTES,
-  # CRISP_VERIFY_CONCURRENCY, CRISP_SESSION_TTL_SECS, CRISP_QUOTA_*,
-  # CRISP_MAX_STORED_BYTES, CRISP_HEADER_TIMEOUT_SECS,
-  # CRISP_BODY_IDLE_TIMEOUT_SECS, CRISP_MAX_CONNECTIONS, CRISP_DB_*,
-  # CRISP_READ_ACCESS and CRISP_OIDC_* (see "Private servers" below),
-  # CRISP_LIMIT_* (see "Rate limits" below), RUST_LOG.
-```
+A **public** server sets `CRISP_READ_ACCESS=public`, and these three as well
+([policy](public-server-policy.md), §4):
+
+| Variable | Example |
+| --- | --- |
+| `CRISP_ADMIN_USR_IDS` | `usr1...` |
+| `CRISP_ABUSE_CONTACT` | `mailto:abuse@example.com` |
+| `CRISP_TERMS_URL` | `https://example.com/terms` |
+
+To let anyone register there, also remove the three `CRISP_OIDC_*` values, by
+setting each to nothing (`CRISP_OIDC_ISSUER=`), and leave the client secret
+out of the Secret. `just manifests-check` reports both changes on an overlay
+of yours, because it holds every overlay to being private.
 
 Notes:
 
@@ -169,8 +182,10 @@ Notes:
 - `CRISP_VERIFY_CONCURRENCY` defaults to the CPUs the container may use,
   which follows its CPU limit; set it to match the CPU request if the pod
   has no limit.
-- A changed ConfigMap or Secret reaches the server only when the pod
-  restarts: `kubectl -n crisp rollout restart deployment/crisp-server`.
+- A changed ConfigMap value rolls the pods when you apply it, because the
+  ConfigMap's name carries a hash of its content. A changed Secret reaches the
+  server only when the pod restarts:
+  `kubectl -n crisp rollout restart deployment/crisp-server`.
 
 ### Rate limits
 
@@ -217,7 +232,7 @@ kubectl get nodes -o jsonpath='{range .items[*]}{.spec.podCIDR}{"\n"}{end}'
 
 Some CNIs allocate pod addresses from their own pools rather than the node's
 `podCIDR` (Calico's IP pools, a cloud VPC CNI); use the range the CNI
-reports. Trust nothing wider: the NetworkPolicy below keeps every other pod in
+reports. Trust nothing wider: the NetworkPolicy keeps every other pod in
 that range off the API port, and that is what makes believing the range safe.
 
 Start-up logs the policy in force at INFO, as the `client addresses` line,
@@ -230,7 +245,7 @@ accepts 10 registrations an hour and 30 sign-ins a minute, and a single
 client can spend them for everyone.
 
 The ingress must write the client's address itself rather than pass a
-client's header through (both controllers below do by default), and it must
+client's header through (Traefik and Envoy Gateway do by default), and it must
 see the client's address in the first place: behind a cloud load balancer,
 set `externalTrafficPolicy: Local` on the controller's own Service, or accept
 the PROXY protocol from the load balancer, or every client arrives as a node
@@ -254,11 +269,12 @@ authorization code flow with PKCE, and give it:
 
 | At the provider | Value |
 | --- | --- |
-| Redirect URL | `https://api.example.com/api/v1/auth/oidc/callback`, also in `CRISP_OIDC_REDIRECT_URL` |
-| Back-channel logout URL | `https://api.example.com/api/v1/auth/oidc/backchannel-logout` |
+| Redirect URL | `https://crisp.example.com/api/v1/auth/oidc/callback`, also in `CRISP_OIDC_REDIRECT_URL` |
+| Back-channel logout URL | `https://crisp.example.com/api/v1/auth/oidc/backchannel-logout` |
 | Client authentication | `client_secret_basic` or `client_secret_post` |
 | ID and logout token signatures | EdDSA (Ed25519), ECDSA, RSA, or ML-DSA-65 (RFC 9964) |
 
+For Zitadel, the [walkthrough](#a-private-server-step-by-step) has each step.
 Then set `CRISP_OIDC_ISSUER`, exactly as the provider's discovery document
 spells it, `CRISP_OIDC_CLIENT_ID`, and `CRISP_OIDC_REDIRECT_URL` in the
 ConfigMap and `CRISP_OIDC_CLIENT_SECRET` in the Secret. Both URLs must be
@@ -296,259 +312,174 @@ What to expect:
   the agents of a user you removed from the provider sooner, suspend the
   account.
 
+## A private server, step by step
+
+This sets up a server that only people in your own identity provider can use:
+one hostname, Traefik, CloudNativePG, and [Zitadel](https://zitadel.com). Any
+OpenID Connect provider works; only step 2 is Zitadel's. The examples use
+`crisp.example.com` for Crisp and `id.example.com` for Zitadel. You need the
+[prerequisites](#cluster-prerequisites) and a private bucket for backups.
+
+1. **Copy the example overlay** and change every value marked `change`:
+
+   ```bash
+   cp -r deploy/overlays/example deploy/overlays/mine
+   $EDITOR deploy/overlays/mine/kustomization.yaml
+   just manifests-check deploy/overlays/mine   # optional; needs podman or docker
+   ```
+
+   Where Traefik does not run in the `traefik` namespace (k3s runs it in
+   `kube-system`), also patch the `crisp-ingress` NetworkPolicy, or it will
+   refuse Traefik:
+
+   ```yaml
+   - target: { kind: NetworkPolicy, name: crisp-ingress }
+     patch: |
+       - op: replace
+         path: /spec/ingress/0/from/0/namespaceSelector/matchLabels/kubernetes.io~1metadata.name
+         value: kube-system
+   ```
+
+2. **Create the application in Zitadel**, in the project whose users may have
+   Crisp accounts:
+
+   1. Add an application of type **Web**, with the authentication method
+      **Basic** (Crisp also sends PKCE).
+   2. Redirect URI: `https://crisp.example.com/api/v1/auth/oidc/callback`.
+   3. Back-channel logout URI:
+      `https://crisp.example.com/api/v1/auth/oidc/backchannel-logout`. **Set it
+      before anyone signs in**: Zitadel
+      [registers the notification at each sign-in](https://zitadel.com/docs/guides/integrate/back-channel-logout),
+      so a logout never ends a session from before it was set. Where your
+      version's console does not show the field, set the application's
+      `backchannel_logout_uri` through the API.
+   4. Copy the client id into the overlay (`CRISP_OIDC_CLIENT_ID`), and keep
+      the client secret for step 3.
+   5. In the project's settings, turn on **Check Role Assignment on
+      Authentication**, then add a role and assign it to the people you want.
+      Without it, every user who can log in to Zitadel may register.
+   6. Recommended: sign with **Ed25519**, by creating and activating an
+      `ed25519` [web key](https://zitadel.com/docs/guides/integrate/login/oidc/webkeys).
+      The key signs for the whole instance, so do this only if your other
+      applications accept EdDSA. Crisp accepts Zitadel's default RSA keys too.
+
+   `CRISP_OIDC_ISSUER` is the instance's own URL, `https://id.example.com`,
+   exactly as `issuer` in
+   `https://id.example.com/.well-known/openid-configuration` spells it.
+
+3. **Create the Secrets**: `crisp-server` as in
+   [Secrets and configuration](#secrets-and-configuration), without a database
+   URL, and the bucket's credentials:
+
+   ```bash
+   read -rs id; read -rs key
+   kubectl -n crisp create secret generic crisp-backup --from-env-file=<(
+     printf 'ACCESS_KEY_ID=%s\nACCESS_SECRET_KEY=%s\n' "$id" "$key")
+   unset id key
+   ```
+
+   Store the platform seed outside the cluster too
+   ([Platform key custody](#platform-key-custody)).
+
+4. **Apply it**, and wait. The server's pods report
+   `CreateContainerConfigError` until CloudNativePG has made the database and
+   written its Secret:
+
+   ```bash
+   kubectl apply -k deploy/overlays/mine
+   kubectl -n crisp wait --for=condition=Ready cluster/crisp-db --timeout=10m
+   kubectl -n crisp rollout status deployment/crisp-server
+   kubectl -n crisp get backups                 # the first one completes
+   ```
+
+5. **Check that it is private.** `server-info` answers with both modes on, and
+   reading without an account is refused:
+
+   ```bash
+   curl -fsS https://crisp.example.com/api/v1/server-info | jq '{oidc_sign_in, reads_need_account}'
+   curl -sS -o /dev/null -w '%{http_code}\n' https://crisp.example.com/api/v1/recipes   # 401
+   ```
+
+6. **Create your account.** Open `https://crisp.example.com`, create your
+   identity under *Settings → Identity*, download its backup, and register on
+   this server, which sends you through Zitadel. Then sign out at Zitadel: the
+   web app's session must end at once. If it does not, check step 2.3.
+
+7. **Connect your agent.** Install [`crisp-mcp`](mcp.md#install) with
+   `CRISP_SERVER_URL=https://crisp.example.com` and approve its code under
+   *Settings → Devices* ([how](mcp.md#servers-that-sign-in-through-a-provider)).
+
+To remove someone, deactivate them in Zitadel. Whether that also sends a
+back-channel logout is up to Zitadel, so do not count on it: without one, their
+web session ends within 24 hours and their agents within 30 days of their last
+sign-in. Suspend the account in Crisp to end both at once.
+
 ## First deployment
 
-**Build and push the image** from a release tag. The build context is the
-repository root ([`server/Dockerfile`](../server/Dockerfile)); `--pull`
-picks up base-image security fixes:
+The manifests are a [Kustomize](https://kustomize.io) tree, which `kubectl`
+renders by itself:
+
+| Path | What |
+| --- | --- |
+| [`deploy/base`](../deploy/base/) | The `crisp` namespace, and for `crisp-server` and `crisp-web` each a Deployment, a ClusterIP Service, and a NetworkPolicy that admits nothing. Private by default |
+| [`components/cloudnative-pg`](../deploy/components/cloudnative-pg/) | A PostgreSQL cluster with WAL archiving and a daily backup to object storage. Leave it out to use another database, named by `CRISP_DATABASE_URL` in the Secret |
+| [`components/ingress-traefik`](../deploy/components/ingress-traefik/) | An Ingress on one hostname, `/api` to the server and the rest to the web app, with HSTS, a body cap, and TLS 1.3 only, X25519MLKEM768 preferred |
+| [`components/gateway-api`](../deploy/components/gateway-api/) | The same routes as a Gateway and an HTTPRoute |
+| [`components/pod-monitor`](../deploy/components/pod-monitor/) | A PodMonitor for the Prometheus Operator, and the one policy that opens the metrics port, to the `monitoring` namespace |
+| [`overlays/example`](../deploy/overlays/example/) | Base, CloudNativePG, and Traefik joined on one hostname |
+
+Copy the example overlay rather than editing the tree, so an upgrade does not
+conflict with your values. Each component's `kustomization.yaml` says what it
+needs installed and what to patch. `just manifests-check` renders every
+combination and checks it against the Kubernetes and CRD schemas; name your
+overlay (`just manifests-check deploy/overlays/mine`) to check it too.
+
+**The images** are published for each release as
+`ghcr.io/justin13888/crisp-server` and `ghcr.io/justin13888/crisp-web`, and the
+overlay's `images` names the release to run. Deploy a pinned tag or digest,
+never `latest`. To build your own instead, from a release tag with the
+repository root as the context (`--pull` picks up base-image security fixes):
 
 ```bash
 git checkout <release tag>
 podman build --pull -f server/Dockerfile -t registry.example.com/crisp-server:1.2.3 .
+podman build --pull -f client/Dockerfile -t registry.example.com/crisp-web:1.2.3 .
 podman push registry.example.com/crisp-server:1.2.3
+podman push registry.example.com/crisp-web:1.2.3
 ```
 
-(`docker build` and `docker push` work the same.) The image runs as the
-unprivileged user `10001`, writes nothing to its filesystem, and listens on
-8080 (the API) and, once `CRISP_METRICS_BIND_ADDR` binds it, 9464 (metrics).
+and set `newName: registry.example.com/crisp-server` beside `newTag` in the
+overlay. (`docker build` and `docker push` work the same.) Both images run as
+an unprivileged user and write nothing to their filesystem. The server listens
+on 8080 (the API) and, once `CRISP_METRICS_BIND_ADDR` binds it, 9464 (metrics);
+the web app on 8080.
 
-**Apply the manifests** below in the `crisp` namespace, after the Secret and
-ConfigMap above. Deploy by a pinned tag or digest, never `latest`.
+**Apply it**, after creating the [Secret](#secrets-and-configuration):
 
-```yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: crisp-server
-  namespace: crisp
-spec:
-  replicas: 2                # any count; see "Scaling" for pool sizing
-  strategy:
-    type: RollingUpdate      # needs additive migrations; see "Migrations"
-    rollingUpdate:
-      maxUnavailable: 0
-      maxSurge: 1
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: crisp-server
-  template:
-    metadata:
-      labels:
-        app.kubernetes.io/name: crisp-server
-    spec:
-      automountServiceAccountToken: false
-      # The server drains in-flight requests for up to 20 s after SIGTERM.
-      terminationGracePeriodSeconds: 30
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 10001
-        seccompProfile:
-          type: RuntimeDefault
-      containers:
-        - name: server
-          image: registry.example.com/crisp-server:1.2.3
-          envFrom:
-            - secretRef:
-                name: crisp-server
-            - configMapRef:
-                name: crisp-server
-          ports:
-            - name: http
-              containerPort: 8080
-            - name: metrics
-              containerPort: 9464
-          # Boot applies pending migrations before it binds, so give it time.
-          startupProbe:
-            httpGet: { path: /api/v1/health, port: http }
-            periodSeconds: 5
-            failureThreshold: 60
-          # Liveness never touches PostgreSQL, so a database outage does not
-          # restart the pod; readiness takes it out of the Service instead.
-          livenessProbe:
-            httpGet: { path: /api/v1/health, port: http }
-            periodSeconds: 10
-          readinessProbe:
-            httpGet: { path: /api/v1/ready, port: http }
-            periodSeconds: 5
-          lifecycle:
-            # Keeps serving while the endpoint removal reaches the ingress
-            # (the sleep action needs Kubernetes 1.30 or later).
-            preStop:
-              sleep: { seconds: 5 }
-          resources:
-            requests: { cpu: "1", memory: 512Mi }
-            limits: { memory: 1Gi }
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: [ALL]
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: crisp-server
-  namespace: crisp
-spec:
-  type: ClusterIP            # never NodePort or LoadBalancer
-  selector:
-    app.kubernetes.io/name: crisp-server
-  ports:
-    - name: http             # the API only; metrics are never on this Service
-      port: 80
-      targetPort: http
-      appProtocol: http      # plaintext HTTP/1.1, never h2c or TLS
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: crisp-server
-  namespace: crisp
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: crisp-server
-  policyTypes: [Ingress]
-  ingress:
-    # The API port, from the ingress controller's namespace only.
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: traefik      # your controller's namespace
-      ports:
-        - port: http
-    # The metrics port, from the scraper's namespace only.
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: monitoring   # your Prometheus namespace
-      ports:
-        - port: metrics
+```bash
+kubectl apply -k deploy/overlays/mine
 ```
 
 The kubelet's probes come from the node, which most CNIs admit whatever the
-policy says; if yours does not, add the node CIDR for the `http` port.
+policy says; if yours does not, add the node CIDR for the `http` ports.
 
-**Route the API through the ingress.** Either of these terminates TLS for
-`api.example.com`, adds `Strict-Transport-Security`, and forwards plaintext
-HTTP/1.1 to the Service. Allow a little more than `CRISP_MAX_BUNDLE_BYTES`
-(16 MiB) so an oversized upload reaches the server's `413`
-`application/problem+json` answer. Per-client connection limits and address
-bans, where you want them, also belong in the ingress.
+**At the ingress.** Both components add `Strict-Transport-Security` and forward
+plaintext HTTP/1.1. Per-client connection limits and address bans, where you
+want them, also belong there.
 
-*Traefik* (an `Ingress` with Traefik middlewares; Traefik writes the client's
-address into `X-Forwarded-For` and believes no client-sent forwarding header
-unless told to):
-
-```yaml
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: crisp-hsts
-  namespace: crisp
-spec:
-  headers:
-    stsSeconds: 31536000
-    stsIncludeSubdomains: true
----
-apiVersion: traefik.io/v1alpha1
-kind: Middleware
-metadata:
-  name: crisp-body
-  namespace: crisp
-spec:
-  # Reads the whole body before forwarding it, and caps it at 17 MiB.
-  buffering:
-    maxRequestBodyBytes: 17825792
----
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: crisp-server
-  namespace: crisp
-  annotations:
-    traefik.ingress.kubernetes.io/router.entrypoints: websecure
-    traefik.ingress.kubernetes.io/router.tls: "true"
-    traefik.ingress.kubernetes.io/router.middlewares: crisp-crisp-hsts@kubernetescrd,crisp-crisp-body@kubernetescrd
-spec:
-  ingressClassName: traefik
-  tls:
-    - hosts: [api.example.com]
-      secretName: api-example-com-tls    # e.g. issued by cert-manager
-  rules:
-    - host: api.example.com
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: crisp-server
-                port:
-                  name: http
-```
-
-Bound the total time to read a request on the `websecure` entry point in
-Traefik's static configuration, e.g.
-`--entryPoints.websecure.transport.respondingTimeouts.readTimeout=120s`.
-
-*Gateway API* (any conformant implementation; a backend is spoken to over
-HTTP/1.1 unless its Service port's `appProtocol` asks for h2c, which the
-Service above does not):
-
-```yaml
-apiVersion: gateway.networking.k8s.io/v1
-kind: Gateway
-metadata:
-  name: public
-  namespace: gateway
-spec:
-  gatewayClassName: <your implementation>
-  listeners:
-    - name: https
-      protocol: HTTPS
-      port: 443
-      hostname: api.example.com
-      tls:
-        mode: Terminate
-        certificateRefs:
-          - name: api-example-com-tls
-      allowedRoutes:
-        namespaces:
-          from: Selector
-          selector:
-            matchLabels:
-              kubernetes.io/metadata.name: crisp
----
-apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
-metadata:
-  name: crisp-server
-  namespace: crisp
-spec:
-  parentRefs:
-    - name: public
-      namespace: gateway
-      sectionName: https
-  hostnames: [api.example.com]
-  rules:
-    - backendRefs:
-        - name: crisp-server
-          port: 80
-      timeouts:
-        request: 120s
-      filters:
-        - type: ResponseHeaderModifier
-          responseHeaderModifier:
-            set:
-              - name: Strict-Transport-Security
-                value: max-age=31536000; includeSubDomains
-```
-
-Gateway API has no portable body-size limit: set it with your
-implementation's own policy resource. The server's own cap still answers
-`413` without one. With Gateway API, the NetworkPolicy's API rule names the
-namespace the implementation's data-plane pods run in.
+- *Traefik* writes the client's address into `X-Forwarded-For` and believes no
+  client-sent forwarding header unless told to. Bound the total time to read a
+  request on the `websecure` entry point in its static configuration, e.g.
+  `--entryPoints.websecure.transport.respondingTimeouts.readTimeout=120s`. To
+  require the post-quantum key exchange, leave only `X25519MLKEM768` in the
+  `crisp` TLSOption's `curvePreferences`; clients without it then cannot
+  connect.
+- *Gateway API* has no portable setting for the TLS version, the key exchange,
+  or a body-size limit: set them with your implementation's own policy
+  resource. The server's own cap still answers `413` without one. Allow a
+  little more than `CRISP_MAX_BUNDLE_BYTES` (16 MiB), so an oversized upload
+  reaches that answer. The NetworkPolicy names the namespace the
+  implementation's data-plane pods run in.
 
 **Check it.** Wait for the rollout, then read `server-info` through a
 loopback port-forward and through the ingress:
@@ -558,7 +489,7 @@ kubectl -n crisp rollout status deployment/crisp-server
 kubectl -n crisp port-forward deployment/crisp-server 8080:8080 &   # loopback only
 curl -fsS http://127.0.0.1:8080/api/v1/server-info
 kill %1
-curl -fsS https://api.example.com/api/v1/server-info
+curl -fsS https://crisp.example.com/api/v1/server-info
 kubectl -n crisp logs deployment/crisp-server | grep -e 'client addresses' -e 'CRISP_TRUSTED_PROXIES'
 ```
 
@@ -572,6 +503,10 @@ running it locally with `podman run` or `docker run`; Kubernetes ignores it
 and uses the probes above.
 
 ## Serving the web client
+
+`deploy/` runs the web client from the `crisp-web` image, on the server's own
+hostname, and needs nothing from this section. It is for serving the client
+some other way.
 
 The web client is static files: `cd client && bun run build` writes them to
 `client/dist/` (run `just wasm` first, so the engine is included). Serve
@@ -734,7 +669,17 @@ whole server state and its backup size grows with published content (up to
 `CRISP_MAX_BUNDLE_BYTES` per revision). The platform seed is backed up
 separately (above).
 
-Take a logical backup daily with `pg_dump`'s custom format, which is
+**With the `cloudnative-pg` component**, the operator archives WAL
+continuously and takes a base backup every day at 03:00, both to the bucket in
+the overlay, kept for 30 days. Check now and then that backups complete
+(`kubectl -n crisp get backups`) and that one restores: to restore, to any
+point in those 30 days, create a new `Cluster` that
+[recovers from the object store](https://cloudnative-pg.io/plugin-barman-cloud/docs/usage/#restoring-a-cluster),
+with the plugin parameters `barmanObjectName: crisp-backup` and
+`serverName: crisp-db`, then point the server at it. The logical backups below
+are for a database of your own.
+
+**With a database of your own**, take a logical backup daily with `pg_dump`'s custom format, which is
 compressed and restores selectively. The server's image has no PostgreSQL
 client, so run one in a throwaway pod in the namespace. This shell function,
 used by the backup and restore below, starts one that reads
@@ -788,8 +733,9 @@ operator's point-in-time recovery (WAL archiving).
 upgrade, by running [Database restore](#runbook-database-restore) against a
 scratch database and a scratch namespace, never production: create a
 `crisp-restore-test` namespace with its own Secret whose
-`CRISP_DATABASE_URL` names the scratch database, run the manifests there
-without the Ingress, and run the runbook with `CRISP_NS=crisp-restore-test`
+`CRISP_DATABASE_URL` names the scratch database, run
+`deploy/base` there from an overlay with `namespace: crisp-restore-test` and no
+ingress component, and run the runbook with `CRISP_NS=crisp-restore-test`
 exported and `-n crisp-restore-test` in place of `-n crisp` in **every**
 command (without it, the commands act on production). Check `server-info` and a known bundle there
 through a port-forward, then delete the namespace.
@@ -894,24 +840,11 @@ the result, and `kubectl -n crisp describe pod` the probe failures.
 (default `127.0.0.1:9464`; `off` disables it). It is never served on the
 API listener, so the ingress cannot expose it and it is not part of
 `spec/openapi.json`. The listener has no authentication: in the pod, bind it
-on `0.0.0.0:9464` (the ConfigMap above), keep it off the Service the Ingress
+on `0.0.0.0:9464` (as the ConfigMap does), keep it off the Service the Ingress
 routes to, and let the NetworkPolicy admit only the scraper's namespace.
-With the Prometheus Operator, scrape the pod's `metrics` port directly:
-
-```yaml
-apiVersion: monitoring.coreos.com/v1
-kind: PodMonitor
-metadata:
-  name: crisp-server
-  namespace: crisp
-spec:
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: crisp-server
-  podMetricsEndpoints:
-    - port: metrics
-      path: /metrics
-```
+With the Prometheus Operator, add
+[`components/pod-monitor`](../deploy/components/pod-monitor/), which scrapes
+the pod's `metrics` port directly and admits the scraper to it.
 
 Never add the metrics port to an Ingress, a Gateway route, or a Service of
 type `NodePort` or `LoadBalancer`. The series, all prefixed `crisp_`:
@@ -952,19 +885,20 @@ against its requests, and the database's storage, which grows with content.
 
 1. Read the release's changes; note any migration.
 2. Take a backup ([Backups](#backups)).
-3. `git checkout <new tag>`, then build on fresh base images, push, and roll
-   the Deployment onto the new tag:
+3. Set the new release in your overlay's `images`, for the server and the web
+   app together, and apply it:
 
    ```bash
-   podman build --pull -f server/Dockerfile -t registry.example.com/crisp-server:1.2.4 .
-   podman push registry.example.com/crisp-server:1.2.4
-   kubectl -n crisp set image deployment/crisp-server server=registry.example.com/crisp-server:1.2.4
+   git checkout <new tag>          # the manifests change with releases too
+   $EDITOR deploy/overlays/mine/kustomization.yaml
+   kubectl apply -k deploy/overlays/mine
    kubectl -n crisp rollout status deployment/crisp-server
    ```
 
-   `build --pull` picks up base-image security fixes, so rebuild and roll
-   out at least monthly even without a release. Keep the manifest you apply
-   from in step with the tag you set.
+   If you build the images yourself, build and push them first
+   ([First deployment](#first-deployment)). `build --pull` picks up base-image
+   security fixes, so rebuild and roll out at least monthly even without a
+   release.
 4. Watch the logs (`kubectl -n crisp logs -f deployment/crisp-server`) for the
    migration and `platform endorsement key ready`, and check that the
    `usr_id` in `server-info` is unchanged.
@@ -1021,7 +955,9 @@ than a compromise. Then fix the custody gap that allowed it.
 ### Runbook: database restore
 
 Restore from a `pg_dump --format=custom` file after data loss or corruption,
-or into a scratch project to test a backup.
+or into a scratch project to test a backup. With the `cloudnative-pg`
+component, recover a new `Cluster` from the object store instead
+([Backups](#backups)).
 
 1. Stop the server so nothing writes during the restore:
    `kubectl -n crisp scale deployment/crisp-server --replicas=0`
