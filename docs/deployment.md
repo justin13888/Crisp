@@ -730,6 +730,12 @@ with the plugin parameters `barmanObjectName: crisp-backup` and
 `serverName: crisp-db`, then point the server at it. The logical backups below
 are for a database of your own.
 
+The component's defaults suit a small private server: two instances (a primary
+and a standby), 10 GiB of storage each, and those 30 days. Patch
+`spec.instances` and `spec.storage.size` on the `crisp-db` Cluster and
+`spec.retentionPolicy` on the `crisp-backup` ObjectStore in your overlay to
+change them. Storage can grow later but not shrink.
+
 **With a database of your own**, take a logical backup daily with `pg_dump`'s custom format, which is
 compressed and restores selectively. The server's image has no PostgreSQL
 client, so run one in a throwaway pod in the namespace. This shell function,
