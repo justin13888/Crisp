@@ -113,6 +113,8 @@ export const settings = {
   "server.signOut": "Se déconnecter",
   "server.signOutEverywhereHint":
     "Appareil perdu ? Mettez fin à toutes les sessions de ce compte, ici et sur vos autres appareils.",
+  "server.signOutEverywhereDevicesHint":
+    "Une machine perdue qui exécute un agent comme crisp-mcp reste approuvée et se reconnecte : retirez-la sous Appareils.",
   "server.signOutEverywhere": "Se déconnecter partout",
   "server.signingOutEverywhere": "Déconnexion partout",
   "server.signOutEverywhereFailed":

@@ -106,6 +106,8 @@ export const settings = {
   "server.signOut": "Sign out",
   "server.signOutEverywhereHint":
     "Lost a device? End every session of this account, here and on your other devices.",
+  "server.signOutEverywhereDevicesHint":
+    "A lost machine that runs an agent such as crisp-mcp stays approved and signs back in: remove it under Devices.",
   "server.signOutEverywhere": "Sign out everywhere",
   "server.signingOutEverywhere": "Signing out everywhere",
   "server.signOutEverywhereFailed":
