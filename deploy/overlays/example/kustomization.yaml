@@ -16,9 +16,9 @@ components:
 # The release to run.
 images:
   - name: ghcr.io/justin13888/crisp-server
-    newTag: 0.1.0                                   # change
+    newTag: 0.1.0-rc.1                              # change
   - name: ghcr.io/justin13888/crisp-web
-    newTag: 0.1.0                                   # change
+    newTag: 0.1.0-rc.1                              # change
 
 configMapGenerator:
   - name: crisp-server

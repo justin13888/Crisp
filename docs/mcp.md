@@ -44,7 +44,8 @@ install -m 755 crisp-mcp ~/.local/bin/
 ```
 
 Go on only if the check prints `OK` for the archive. For a particular version,
-replace `latest/download` with `download/v0.1.0`; `latest` skips pre-releases.
+replace `latest/download` with `download/v0.1.0-rc.1`; `latest` skips
+pre-releases, and finds nothing until the first full release.
 
 The Linux binaries need glibc 2.36 or newer (Debian 12, Ubuntu 24.04, Fedora
 37); on an older or musl-based system, build from source. The macOS binary is

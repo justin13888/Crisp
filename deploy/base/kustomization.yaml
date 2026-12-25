@@ -23,6 +23,6 @@ configMapGenerator:
     envs: [server.env]
 images:
   - name: ghcr.io/justin13888/crisp-server
-    newTag: 0.1.0
+    newTag: 0.1.0-rc.1
   - name: ghcr.io/justin13888/crisp-web
-    newTag: 0.1.0
+    newTag: 0.1.0-rc.1

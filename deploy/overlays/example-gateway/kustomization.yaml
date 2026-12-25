@@ -4,7 +4,7 @@
 # "A private server, step by step").
 #
 # To keep it in a repository of your own, name each path below by release:
-#   https://github.com/justin13888/Crisp//deploy/base?ref=v0.1.0
+#   https://github.com/justin13888/Crisp//deploy/base?ref=v0.1.0-rc.1
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
@@ -21,9 +21,9 @@ components:
 # The release to run.
 images:
   - name: ghcr.io/justin13888/crisp-server
-    newTag: 0.1.0                                   # change
+    newTag: 0.1.0-rc.1                              # change
   - name: ghcr.io/justin13888/crisp-web
-    newTag: 0.1.0                                   # change
+    newTag: 0.1.0-rc.1                              # change
 
 configMapGenerator:
   - name: crisp-server
