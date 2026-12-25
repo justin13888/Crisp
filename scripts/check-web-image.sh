@@ -99,7 +99,8 @@ expect "the engine is application/wasm" "$(header content-type)" application/was
 expect "the engine, whose name has no hash, is revalidated" \
     "$(header cache-control)" no-cache
 
-asset=$(grep -oE '/static/js/[^"]+\.js' "$work/index.html" | head -n 1)
+# Without a match the fallback answers 404, which the checks below report.
+asset=$(grep -oE '/static/js/[^"]+\.js' "$work/index.html" | head -n 1 || true)
 get "${asset:-/static/js/none-in-index.html}"
 expect "a hashed asset is served" "$(status)" 200
 expect "a hashed asset is cached for good" \
