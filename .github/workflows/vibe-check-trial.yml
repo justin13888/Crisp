@@ -37,8 +37,6 @@ jobs:
       # Install rust-toolchain.toml's components up front: parallel checks
       # otherwise race rustup's first-time component install.
       - run: rustup toolchain install
-      # js.install, js.typecheck and js.test expect bun on PATH.
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       # repo.freshness.ingredients runs `just ingredients-check`.
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
