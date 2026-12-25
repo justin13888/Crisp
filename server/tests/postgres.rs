@@ -400,7 +400,7 @@ async fn postgres_sessions_are_listed_and_ended_per_account() {
     let Some(db) = connect("postgres_sessions_are_listed_and_ended_per_account").await else {
         return;
     };
-    let storage = PgStorage::new(db);
+    let storage = PgStorage::new(db.clone());
     let (author, username) = fresh_identity();
     let (bystander, other_name) = fresh_identity();
     let usr_id = author.user_id().unwrap().0;
@@ -430,8 +430,17 @@ async fn postgres_sessions_are_listed_and_ended_per_account() {
         .collect();
     assert_eq!(listed, [session_digest(&newer), session_digest(&older)]);
 
-    // Ending them all removes the expired one too, and no other account's.
-    assert_eq!(storage.delete_sessions_for(&usr_id).await.expect("end"), 3);
+    // Ending them all removes the expired one too, and no other account's. A
+    // concurrent test's purge may take the expired row first, so the count
+    // covers it or not, but no row of the account's may remain.
+    let ended = storage.delete_sessions_for(&usr_id).await.expect("end");
+    assert!((2..=3).contains(&ended), "ended {ended} sessions");
+    let left = session::Entity::find()
+        .filter(session::Column::UsrId.eq(usr_id.as_str()))
+        .all(&db)
+        .await
+        .expect("read sessions");
+    assert!(left.is_empty(), "rows left behind: {left:?}");
     for token in [&older, &newer] {
         assert!(storage.valid_session(token).await.unwrap().is_none());
     }
