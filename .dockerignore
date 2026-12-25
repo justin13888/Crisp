@@ -1,0 +1,35 @@
+# The build context of server/Dockerfile and client/Dockerfile (both the repo
+# root). An allowlist: only what the two builds copy is sent, so a new file
+# with a secret in it, or a build directory, stays out until it is named here.
+*
+!Cargo.toml
+!Cargo.lock
+!core
+!server
+!wasm
+!client
+!mcp/Cargo.toml
+!tools/ingredients/Cargo.toml
+!tools/ingredients/rules/overrides
+!spec/ingredients
+!spec/openapi.json
+
+# Secrets and local configuration inside the directories above.
+**/.env
+**/.env.*
+**/*.crispkey
+**/*.key
+**/*.pem
+
+# Dependencies, build output, and test reports: each image builds its own.
+**/node_modules
+**/target
+**/mutants.out*
+**/.stryker-tmp
+client/dist
+client/public/crisp-wasm
+client/reports
+client/coverage
+client/playwright-report
+client/blob-report
+client/test-results

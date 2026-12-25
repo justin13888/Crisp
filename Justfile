@@ -85,6 +85,25 @@ wasm:
 wasm-test:
     cargo test -p crisp-wasm --target wasm32-unknown-unknown
 
+# --- Container images (podman, or docker with CONTAINER_ENGINE=docker) ---
+
+container_engine := env("CONTAINER_ENGINE", "podman")
+
+# Build the crisp-server image
+image-server:
+    {{container_engine}} build -t crisp-server -f server/Dockerfile .
+
+# Build the crisp-web image: the client engine, the web app, and its server
+image-web:
+    {{container_engine}} build -t crisp-web -f client/Dockerfile .
+
+# Needs `bun install` in client/ (the expected policy is read from its config).
+# Check the built crisp-web image's headers, fallback, user, and read-only root
+image-web-check:
+    CONTAINER_ENGINE={{container_engine}} scripts/check-web-image.sh crisp-web
+
+# --- Generated artifacts ---
+
 # Regenerate spec/openapi.json from the server's routes
 openapi:
     UPDATE_OPENAPI=1 cargo test -p crisp-server --test openapi
