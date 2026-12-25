@@ -1,9 +1,9 @@
 //! Composite ML-DSA signatures and identity keys (spec §8).
 //!
 //! Crisp signs with **Composite ML-DSA**, `id-MLDSA65-Ed25519-SHA512`
-//! (`draft-ietf-lamps-pq-composite-sigs-19`): a hybrid of the post-quantum
-//! ML-DSA-65 (FIPS 204) and the classical Ed25519. A signature verifies only
-//! if *both* components verify, so a forger must break both primitives.
+//! (RFC 10073): a hybrid of the post-quantum ML-DSA-65 (FIPS 204) and the
+//! classical Ed25519. A signature verifies only if *both* components verify,
+//! so a forger must break both primitives.
 //!
 //! Every message Crisp signs is domain-separated before it reaches the
 //! composite scheme — see [`message`].

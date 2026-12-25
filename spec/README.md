@@ -30,7 +30,7 @@ These decisions are fixed for v1.
 | D2 | **Container: canonical CBOR**, RFC 8949 §4.2 deterministic encoding. Single file, fully self-contained — **no external references of any kind**. | Reproducible signatures; no fetch/path-traversal surface. |
 | D3 | **Structural schema lives in `crisp-v1.cddl`** (RFC 8610). This document does not restate field shapes in prose. | One authoritative, machine-checkable schema. |
 | D4 | **Hash: SHA-256 everywhere** — IDs, revision hashes, blob IDs, content hash, key fingerprints. No alternates. (The composite signature's internal pre-hash is SHA-512, fixed by the IETF construction.) | No compelling reason to diverge; one primitive is simpler to audit. |
-| D5 | **Signing: Composite ML-DSA `id-MLDSA65-Ed25519-SHA512`**, exactly as specified by `draft-ietf-lamps-pq-composite-sigs-19` and checked against its Appendix E test vector. One algorithm; no menu. | The emerging PKI standard for hybrid signatures; NIST category 3; pragmatic sizes. See §8. |
+| D5 | **Signing: Composite ML-DSA `id-MLDSA65-Ed25519-SHA512`**, exactly as specified by RFC 10073 and checked against its Appendix E test vector. One algorithm; no menu. | The published PKI standard for hybrid signatures; NIST category 3; pragmatic sizes. See §8. |
 | D6 | **A *published* bundle MUST carry ≥1 author signature — including the document owner's — and exactly one server endorsement, last.** Zero signatures = an unpublished draft. | Makes "compliant" externally checkable and unambiguous. |
 | D7 | **Links: `https` scheme only.** Cleartext `http`, `mailto`, `data:`, `javascript:`, etc. are rejected. Clients MUST validate. | Strict, minimal, no downgrade or non-web surface. |
 | D8 | **Media: raster images only** — `image/png`, `image/jpeg`, `image/webp`, `image/avif`. No SVG, video, audio, or fonts. | SVG is executable; the rest add parser surface for no v1 benefit. |
@@ -302,9 +302,8 @@ file format.
 ### 8.1 The algorithm (final decision)
 
 Crisp v1 mandates exactly one signature algorithm: **Composite ML-DSA
-`id-MLDSA65-Ed25519-SHA512`**, exactly as specified by the IETF LAMPS draft
-`draft-ietf-lamps-pq-composite-sigs-19`, and verified against that draft's
-Appendix E test vector:
+`id-MLDSA65-Ed25519-SHA512`**, exactly as specified by RFC 10073 and
+verified against that RFC's Appendix E test vector:
 
 ```
 M'       = "CompositeAlgorithmSignatures2025" || "COMPSIG-MLDSA65-Ed25519-SHA512"
