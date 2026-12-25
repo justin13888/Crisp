@@ -123,7 +123,7 @@ async fn private_reads_carry_the_session_token() {
     config.read_access = crisp_server::config::ReadAccess::Accounts;
     let author = SecretKeySet::from_seed(&[14u8; 32]);
     let client = signed_in(serve_with(config).await, &author, "reader").await;
-    let page = client.browse(Default::default()).await;
+    let page = client.browse(api::BrowseParams::default()).await;
     page.expect("signed in");
 }
 
