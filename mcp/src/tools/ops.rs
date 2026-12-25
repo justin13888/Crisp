@@ -5,16 +5,11 @@ use std::sync::Arc;
 
 use crisp_core::author::{open_draft, seal, validate_draft};
 use crisp_core::model::payload::BundlePayload;
-use crisp_core::model::recipe::{AllergenCode, CourseCode, DietCode};
-use crisp_core::render::units::accepted_words;
 use tokio::sync::Mutex;
 use tracing::{debug, info, warn};
 
 use super::verdict::{verified_base, verified_read};
-use super::views::{
-    GetOutput, ListOutput, RecipeSummary, SaveOutcome, SaveOutput, StatusOutput, ValidateOutput,
-    Vocabulary,
-};
+use super::views::{GetOutput, ListOutput, RecipeSummary, SaveOutcome, SaveOutput, ValidateOutput};
 use crate::clock::Clock;
 use crate::draft::{DraftIssue, RecipeDraft, from_payload, reroot, to_payload};
 use crate::gateway::Gateway;
@@ -45,13 +40,6 @@ impl std::fmt::Debug for Authoring {
             .field("server", &self.gateway.url())
             .finish_non_exhaustive()
     }
-}
-
-fn wire_codes<T: serde::Serialize>(codes: &[T]) -> Vec<String> {
-    codes
-        .iter()
-        .filter_map(|c| serde_json::to_value(c).ok()?.as_str().map(str::to_owned))
-        .collect()
 }
 
 /// Every problem with a draft: conversion first, then the format's checks.
@@ -135,32 +123,6 @@ impl Authoring {
             signer,
             display_name,
             clock,
-        }
-    }
-
-    /// `crisp_status`.
-    pub async fn status(&self) -> StatusOutput {
-        let (user_id, signer_problem) = match self.signer.unlock().await.and_then(|s| {
-            s.user_id()
-                .map_err(|e| crate::signer::SignerError(e.to_string()))
-        }) {
-            Ok(uid) => (Some(uid.0), None),
-            Err(e) => (None, Some(e.0)),
-        };
-        StatusOutput {
-            user_id,
-            signer_problem,
-            display_name: self.display_name.clone(),
-            library: self.library.location(),
-            server: self.gateway.url(),
-            vocabulary: Vocabulary {
-                course: wire_codes(CourseCode::ALL),
-                diet: wire_codes(DietCode::ALL),
-                allergens: wire_codes(AllergenCode::ALL),
-                // Catalogue words the amount parser converts and scales;
-                // any other word (`3 cloves`) is a counted annotation.
-                units: accepted_words().into_iter().map(str::to_owned).collect(),
-            },
         }
     }
 

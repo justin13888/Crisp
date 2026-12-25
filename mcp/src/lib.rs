@@ -6,6 +6,7 @@
 
 pub mod clock;
 pub mod config;
+pub mod device;
 pub mod draft;
 pub mod gateway;
 pub mod library;

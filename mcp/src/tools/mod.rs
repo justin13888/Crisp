@@ -4,6 +4,7 @@
 
 mod ops;
 mod publish;
+mod status;
 mod verdict;
 mod views;
 
@@ -53,7 +54,9 @@ impl CrispTools {
 
     #[tool(
         description = "Report the signing identity, library location, configured server, and the \
-                       course/diet/allergen codes and unit words drafts may use. Call this first."
+                       course/diet/allergen codes and unit words drafts may use. When \
+                       pending_approval is present, tell the user to enter its code in the web \
+                       app's Settings. Call this first."
     )]
     async fn crisp_status(&self) -> Json<StatusOutput> {
         let span = info_span!("tool", name = "crisp_status");

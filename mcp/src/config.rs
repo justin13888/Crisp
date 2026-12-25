@@ -8,6 +8,9 @@ use std::path::PathBuf;
 
 use secrecy::SecretString;
 
+/// The longest device name a server accepts, in characters.
+const MAX_DEVICE_NAME: usize = 64;
+
 /// Where the identity key's passphrase comes from.
 #[derive(Debug, Clone)]
 pub enum PassphraseSource {
@@ -35,6 +38,16 @@ pub struct ServerConfig {
     pub username: String,
 }
 
+/// This machine, as a server that approves devices knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceConfig {
+    /// The device key file, made on first need. `None` when neither
+    /// `CRISP_DEVICE_KEY_FILE` nor a home directory says where.
+    pub key_file: Option<PathBuf>,
+    /// What the owner is shown the device as.
+    pub name: String,
+}
+
 /// Everything `crisp-mcp` reads from its environment.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -46,6 +59,8 @@ pub struct Config {
     pub display_name: Option<String>,
     /// The server to publish to, when configured.
     pub server: Option<ServerConfig>,
+    /// This machine's device key and name.
+    pub device: DeviceConfig,
     /// Whether logs are JSON lines rather than text.
     pub json_logs: bool,
 }
@@ -65,7 +80,13 @@ impl Config {
     /// or when `CRISP_SERVER_URL` is not `https://` (`http://` is accepted
     /// only for `localhost`, `127.0.0.1`, and `[::1]`).
     pub fn from_env() -> Result<Self, ConfigError> {
-        Self::from_lookup(|name| std::env::var(name).ok().filter(|v| !v.trim().is_empty()))
+        let set = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+        // Shells set HOSTNAME without exporting it, so ask the system too.
+        let system = |name: &str| {
+            let host = std::fs::read_to_string("/etc/hostname").ok();
+            host.filter(|h| name == "HOSTNAME" && !h.trim().is_empty())
+        };
+        Self::from_lookup(|name| set(name).or_else(|| system(name)))
     }
 
     /// Reads the configuration through `lookup`, which returns a variable's
@@ -77,7 +98,7 @@ impl Config {
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
         let library_dir = lookup("CRISP_LIBRARY_DIR")
             .map(PathBuf::from)
-            .or_else(|| default_library_dir(&lookup))
+            .or_else(|| data_dir(&lookup).map(|dir| dir.join("library")))
             .ok_or_else(|| {
                 ConfigError("set CRISP_LIBRARY_DIR (no HOME to default it from)".into())
             })?;
@@ -118,6 +139,7 @@ impl Config {
             key,
             display_name: lookup("CRISP_DISPLAY_NAME").map(|n| n.trim().to_owned()),
             server,
+            device: device_config(&lookup),
             json_logs: lookup("CRISP_LOG_FORMAT").is_some_and(|f| f == "json"),
         })
     }
@@ -167,12 +189,28 @@ fn is_loopback(host: &url::Host<&str>) -> bool {
     }
 }
 
-/// `$XDG_DATA_HOME/crisp/library`, else `$HOME/.local/share/crisp/library`.
-fn default_library_dir(lookup: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+/// Reads the device key's path, `device.key` beside the default library
+/// unless set, and the device's name, `crisp-mcp on HOST` unless set.
+fn device_config(lookup: &impl Fn(&str) -> Option<String>) -> DeviceConfig {
+    let key_file = lookup("CRISP_DEVICE_KEY_FILE").map(PathBuf::from);
+    let name = lookup("CRISP_DEVICE_NAME").unwrap_or_else(|| {
+        lookup("HOSTNAME").map_or_else(
+            || "crisp-mcp".to_owned(),
+            |host| format!("crisp-mcp on {}", host.trim()),
+        )
+    });
+    DeviceConfig {
+        key_file: key_file.or_else(|| Some(data_dir(lookup)?.join("device.key"))),
+        name: name.trim().chars().take(MAX_DEVICE_NAME).collect(),
+    }
+}
+
+/// `$XDG_DATA_HOME/crisp`, else `$HOME/.local/share/crisp`.
+fn data_dir(lookup: &impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     let data = lookup("XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| lookup("HOME").map(|home| PathBuf::from(home).join(".local/share")))?;
-    Some(data.join("crisp").join("library"))
+    Some(data.join("crisp"))
 }
 
 #[cfg(test)]
@@ -244,6 +282,29 @@ mod tests {
             })
         );
         assert!(config(&[("HOME", "/h")]).expect("config").server.is_none());
+    }
+
+    #[test]
+    fn a_device_is_named_after_its_host_and_keyed_beside_the_library() {
+        let device = config(&[("HOME", "/h"), ("HOSTNAME", "kitchen\n")])
+            .expect("config")
+            .device;
+        assert_eq!(device.name, "crisp-mcp on kitchen");
+        let default = PathBuf::from("/h/.local/share/crisp/device.key");
+        assert_eq!(device.key_file, Some(default));
+        let device = config(&[
+            ("CRISP_LIBRARY_DIR", "/lib"),
+            ("CRISP_DEVICE_KEY_FILE", "/k/device"),
+            ("CRISP_DEVICE_NAME", " Ada's laptop "),
+        ]);
+        let device = device.expect("config").device;
+        assert_eq!(device.name, "Ada's laptop");
+        assert_eq!(device.key_file, Some(PathBuf::from("/k/device")));
+        let bare = config(&[("CRISP_LIBRARY_DIR", "/lib")]).expect("config");
+        assert_eq!(bare.device.name, "crisp-mcp");
+        assert_eq!(bare.device.key_file, None);
+        let long = config(&[("HOME", "/h"), ("CRISP_DEVICE_NAME", &"x".repeat(65))]);
+        assert_eq!(long.expect("config").device.name.len(), 64);
     }
 
     fn server_url(url: &str) -> Result<Config, ConfigError> {

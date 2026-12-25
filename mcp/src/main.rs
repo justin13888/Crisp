@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crisp_mcp::clock::SystemClock;
 use crisp_mcp::config::Config;
+use crisp_mcp::device::Device;
 use crisp_mcp::gateway::{Gateway, HttpGateway, NoServer};
 use crisp_mcp::library::FsLibrary;
 use crisp_mcp::signer::Signer;
@@ -31,7 +32,10 @@ async fn main() -> eyre::Result<()> {
 
     let signer = Arc::new(Signer::new(config.key.clone()));
     let gateway: Arc<dyn Gateway> = match config.server.clone() {
-        Some(server) => Arc::new(HttpGateway::new(server, Arc::clone(&signer))?),
+        Some(server) => Arc::new(
+            HttpGateway::new(server, Arc::clone(&signer))?
+                .with_device(Device::new(config.device.clone())),
+        ),
         None => Arc::new(NoServer),
     };
     let authoring = Authoring::new(

@@ -240,6 +240,15 @@ async fn search_is_bounded_too() {
     );
 }
 
+/// A server that takes the identity key alone.
+const INFO: (&str, Reply) = (
+    "/api/v1/server-info",
+    Reply::Body(
+        br#"{"api_versions":["v1"],"core_version":"1","platform_keys":[],
+            "format_version":{"current":1,"min_supported":1,"max_supported":1}}"#,
+        "application/json",
+    ),
+);
 const CHALLENGE: (&str, Reply) = (
     "/api/v1/auth/challenge",
     Reply::Body(
@@ -261,7 +270,7 @@ fn signer() -> Signer {
 
 #[tokio::test]
 async fn a_stalled_sign_in_times_out_without_a_registration_hint() {
-    static ROUTES: [(&str, Reply); 1] = [("/api/v1/auth/challenge", Reply::Stalls)];
+    static ROUTES: [(&str, Reply); 2] = [INFO, ("/api/v1/auth/challenge", Reply::Stalls)];
     let error = gateway(serve(&ROUTES).await, signer())
         .publish(vec![1])
         .await
@@ -276,7 +285,12 @@ async fn a_stalled_sign_in_times_out_without_a_registration_hint() {
 
 #[tokio::test]
 async fn publish_is_bounded_after_signing_in() {
-    static BIG: [(&str, Reply); 3] = [CHALLENGE, LOGIN, ("/api/v1/bundles", Reply::Declares(4096))];
+    static BIG: [(&str, Reply); 4] = [
+        INFO,
+        CHALLENGE,
+        LOGIN,
+        ("/api/v1/bundles", Reply::Declares(4096)),
+    ];
     let error = gateway(serve(&BIG).await, signer())
         .publish(vec![1])
         .await
@@ -285,7 +299,7 @@ async fn publish_is_bounded_after_signing_in() {
         error.0.starts_with("publishing: ") && error.0.contains("declared 4096 bytes"),
         "{error}"
     );
-    static SLOW: [(&str, Reply); 3] = [CHALLENGE, LOGIN, ("/api/v1/bundles", Reply::Stalls)];
+    static SLOW: [(&str, Reply); 4] = [INFO, CHALLENGE, LOGIN, ("/api/v1/bundles", Reply::Stalls)];
     let error = gateway(serve(&SLOW).await, signer())
         .publish(vec![1])
         .await
@@ -294,7 +308,8 @@ async fn publish_is_bounded_after_signing_in() {
         error.0.starts_with("publishing: ") && error.0.contains("request timeout"),
         "{error}"
     );
-    static OK: [(&str, Reply); 3] = [
+    static OK: [(&str, Reply); 4] = [
+        INFO,
         CHALLENGE,
         LOGIN,
         ("/api/v1/bundles", Reply::Body(b"endorsed", BINARY)),
