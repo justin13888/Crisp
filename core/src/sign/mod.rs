@@ -14,4 +14,4 @@ pub mod message;
 
 pub use composite::{COMPOSITE_SIG_LEN, ED25519_SIG_LEN, ML_DSA_65_SIG_LEN, verify_composite};
 pub use keys::{IdentitySeed, SEED_LEN, SecretKeySet};
-pub use message::{login_message, signing_message};
+pub use message::{device_login_message, login_message, signing_message};

@@ -474,6 +474,15 @@ signature, and MAY require a session for reading what it publishes. Its
 `GET /api/v1/server-info` says so in `oidc_sign_in` and `reads_need_account`;
 a client reads an absent field as `false`. Neither changes what is signed.
 
+Such a server MAY admit an agent that has no browser by a second key instead
+of that login. The agent holds a Composite ML-DSA **device key** of its own,
+and both the account's identity key and the device key sign
+`canonical_cbor(["crisp/device-login/1", audience, nonce, device])`, where
+`device` is the 32-byte fingerprint of the device key set, computed as the
+fingerprint behind a `usr…` id is. The server MUST verify both signatures,
+and MUST NOT open a session until the account's owner has approved that
+device from a session that came through the provider.
+
 ### 8.8 Endorsement revocation
 
 A platform withdraws an endorsement by **revoking** it: it adds a
