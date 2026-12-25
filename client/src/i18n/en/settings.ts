@@ -147,6 +147,30 @@ export const settings = {
   "server.oidc.expired": "That login has expired. Sign in again.",
   "server.oidc.otherUser":
     "This identity is already linked to another person’s login on this server.",
+  "devices.title": "Devices",
+  "devices.intro":
+    "Agents that work with your recipes on this server, such as crisp-mcp, sign in from a device you approve here.",
+  "devices.loading": "Reading your devices",
+  "devices.loadFailed": "Couldn’t read your devices ({{error}}).",
+  "devices.none": "No devices approved yet.",
+  "devices.lastUsed": "Last used {{when}}",
+  "devices.neverUsed": "Not used yet",
+  "devices.remove": "Remove",
+  "devices.removeNamed": "Remove {{name}}",
+  "devices.removeFailed":
+    "Couldn’t remove the device ({{error}}). It can still sign in.",
+  "devices.code": "Code shown by the device",
+  "devices.check": "Check code",
+  "devices.checking": "Checking the code",
+  "devices.unknownCode":
+    "No device is waiting with that code. Codes work once and expire after a few minutes: ask the device for a new one.",
+  "devices.question":
+    "Let <strong>{{name}}</strong> sign in as you? It can publish and remove recipes in your name until you remove it. Approve it only if the device itself shows this name and fingerprint.",
+  "devices.fingerprint": "Key fingerprint",
+  "devices.approve": "Approve device",
+  "devices.approving": "Approving the device",
+  "devices.cancel": "Cancel",
+  "devices.failed": "That didn’t work ({{error}}). Try again.",
   "server.terms":
     "Signing in for the first time creates an account on this server, under its <terms>terms of service</terms>.",
   "usage.failed": "Couldn’t read your storage on this server ({{error}}).",

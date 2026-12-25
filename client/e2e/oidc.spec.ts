@@ -25,6 +25,9 @@ const SERVER_INFO = {
   reads_need_account: true,
 };
 
+/** The key fingerprint of the agent device waiting for approval. */
+const FINGERPRINT = "ab".repeat(32);
+
 /** What a request carried that these tests care about. */
 interface Seen {
   path: string;
@@ -67,6 +70,18 @@ async function fakeServer(page: Page): Promise<Seen[]> {
         expires_at: 4_000_000_000,
       },
       "/recipes": { recipes: [], limit: 24, offset: 0 },
+      "/auth/devices": { devices: [] },
+      "/auth/devices/review": {
+        id: FINGERPRINT,
+        name: "crisp-mcp on laptop",
+        expires_at: 4_000_000_000,
+      },
+      "/auth/devices/approve": {
+        id: FINGERPRINT,
+        name: "crisp-mcp on laptop",
+        approved_at: 1_700_000_000,
+        last_used_at: null,
+      },
     };
     const refused = path === "/recipes" && authorization !== "Bearer session";
     const answer = refused ? undefined : answers[path];
@@ -145,6 +160,20 @@ test("signs in through the provider and then browses", async ({
   for (const { body } of redeemed) {
     expect(body).toMatchObject({ code: "code-1", verifier: "verifier-1" });
   }
+
+  // An agent's device is approved by the code it shows.
+  const devices = page.getByRole("region", { name: "Devices" });
+  await expect(devices).toContainText("No devices approved yet.");
+  await devices.getByLabel("Code shown by the device").fill("bcdf ghjk");
+  await devices.getByRole("button", { name: "Check code" }).click();
+  await expect(devices).toContainText(FINGERPRINT);
+  await devices.getByRole("button", { name: "Approve device" }).click();
+  await expect(devices.getByRole("listitem")).toContainText("Not used yet");
+  const approval = seen.find((s) => s.path === "/auth/devices/approve");
+  expect(approval).toMatchObject({
+    authorization: "Bearer session",
+    body: { code: "bcdf ghjk", id: FINGERPRINT },
+  });
 
   await page.goto("/browse");
   await expect(page.getByText("Nothing has been published")).toBeVisible();

@@ -157,6 +157,30 @@ export const settings = {
   "server.oidc.expired": "Cette connexion a expiré. Connectez-vous à nouveau.",
   "server.oidc.otherUser":
     "Cette identité est déjà liée au compte d’une autre personne sur ce serveur.",
+  "devices.title": "Appareils",
+  "devices.intro":
+    "Les agents qui travaillent avec vos recettes sur ce serveur, comme crisp-mcp, se connectent depuis un appareil que vous approuvez ici.",
+  "devices.loading": "Lecture de vos appareils",
+  "devices.loadFailed": "Impossible de lire vos appareils ({{error}}).",
+  "devices.none": "Aucun appareil approuvé pour l’instant.",
+  "devices.lastUsed": "Dernière utilisation : {{when}}",
+  "devices.neverUsed": "Pas encore utilisé",
+  "devices.remove": "Retirer",
+  "devices.removeNamed": "Retirer {{name}}",
+  "devices.removeFailed":
+    "Impossible de retirer l’appareil ({{error}}). Il peut toujours se connecter.",
+  "devices.code": "Code affiché par l’appareil",
+  "devices.check": "Vérifier le code",
+  "devices.checking": "Vérification du code",
+  "devices.unknownCode":
+    "Aucun appareil n’attend avec ce code. Un code sert une seule fois et expire au bout de quelques minutes : demandez-en un nouveau à l’appareil.",
+  "devices.question":
+    "Laisser <strong>{{name}}</strong> se connecter en votre nom ? Il pourra publier et supprimer des recettes en votre nom jusqu’à ce que vous le retiriez. Ne l’approuvez que si l’appareil lui-même affiche ce nom et cette empreinte.",
+  "devices.fingerprint": "Empreinte de la clé",
+  "devices.approve": "Approuver l’appareil",
+  "devices.approving": "Approbation de l’appareil",
+  "devices.cancel": "Annuler",
+  "devices.failed": "Cela n’a pas fonctionné ({{error}}). Réessayez.",
   "server.terms":
     "Se connecter pour la première fois crée un compte sur ce serveur, soumis à ses <terms>conditions d’utilisation</terms>.",
   "usage.failed":
