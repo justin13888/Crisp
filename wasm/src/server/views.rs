@@ -33,6 +33,11 @@ pub struct ServerInfoView {
     pub abuse_contact: Option<String>,
     /// The operator's terms of service, if published.
     pub terms_url: Option<String>,
+    /// Whether signing in also needs a login at the server's OpenID Connect
+    /// provider, begun with `oidcStart`.
+    pub oidc_sign_in: bool,
+    /// Whether browsing, searching, and downloading need an account.
+    pub reads_need_account: bool,
 }
 
 /// A login challenge to answer with `Signer.signLogin`.
@@ -265,6 +270,8 @@ mod tests {
             platform_user_id: "usrplatform".to_owned(),
             abuse_contact: None,
             terms_url: None,
+            oidc_sign_in: false,
+            reads_need_account: false,
         }
     }
 

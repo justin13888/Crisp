@@ -23,7 +23,7 @@ use kynos::http::media::OctetStream;
 use kynos::prelude::*;
 use sea_orm::ActiveValue::Set;
 
-use crate::auth::{AuthAccount, SessionToken, account_keyset};
+use crate::auth::{AuthAccount, Reader, SessionToken, account_keyset};
 use crate::db::bundle;
 use crate::error::{
     BadRequest, Conflict, Internal, NotFound, QuotaExceeded, Removed, RemovedConflict, StorageFull,
@@ -383,10 +383,12 @@ pub async fn publish(
 ///
 /// Answers 410 `removed`, with the reason category, once an administrator
 /// has taken every remaining revision down.
+///
+/// Public unless `CRISP_READ_ACCESS=accounts`, which asks for a session.
 #[kynos::get("/bundles/{doc_id}")]
-#[kynos::public]
-#[tracing::instrument(level = "debug", skip(storage))]
+#[tracing::instrument(level = "debug", skip(_reader, storage))]
 pub async fn get_latest(
+    _reader: Reader,
     Inject(storage): Inject<Store>,
     Path(path): Path<DocPath>,
 ) -> Result<Binary<OctetStream>, FetchError> {
@@ -406,10 +408,12 @@ pub async fn get_latest(
 ///
 /// Answers 410 `removed`, with the reason category, when an administrator
 /// took the revision or its whole document down.
+///
+/// Public unless `CRISP_READ_ACCESS=accounts`, which asks for a session.
 #[kynos::get("/bundles/{doc_id}/{revision}")]
-#[kynos::public]
-#[tracing::instrument(level = "debug", skip(storage))]
+#[tracing::instrument(level = "debug", skip(_reader, storage))]
 pub async fn get_exact(
+    _reader: Reader,
     Inject(storage): Inject<Store>,
     Path(path): Path<RevisionPath>,
 ) -> Result<Binary<OctetStream>, FetchError> {

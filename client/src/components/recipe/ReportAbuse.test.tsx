@@ -39,6 +39,8 @@ function advertising(
     platform_user_id: "usr1server",
     abuse_contact,
     terms_url,
+    oidc_sign_in: false,
+    reads_need_account: false,
   };
   context = { status: "online", info };
 }

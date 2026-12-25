@@ -7,6 +7,7 @@ import {
   FORBIDDEN,
   logIn,
   REAUTHENTICATION_REQUIRED,
+  registerAndLogIn,
   unpublishFailureMessage,
 } from "./serverAccount";
 
@@ -58,6 +59,31 @@ describe("logIn", () => {
     const session = await logIn(server, signer, "ada");
     expect(session.token).toBe("fresh");
     expect(calls).toEqual(["challenge:ada", "login:n1:10,2"]);
+  });
+});
+
+describe("registerAndLogIn", () => {
+  const profile = new Uint8Array([7]);
+
+  test("signs in to an account that exists, and stops at any other refusal", async () => {
+    for (const [status, signsIn] of [
+      [200, true],
+      [409, true],
+      [403, false],
+    ] as const) {
+      const { server, calls } = fakeServer();
+      const registration = {
+        ...server,
+        register: async () => {
+          if (status !== 200) throw serverFailure("no", undefined, status);
+          return "usr1ada";
+        },
+      };
+      const done = registerAndLogIn(registration, signer, profile, "ada");
+      if (signsIn) expect((await done).token).toBe("fresh");
+      else await expect(done).rejects.toThrow("no");
+      expect(calls.length > 0).toBe(signsIn);
+    }
   });
 });
 
@@ -124,6 +150,7 @@ describe("failure messages", () => {
   test("a stale-session refusal asks for a retry", () => {
     const stale = serverFailure("too old", REAUTHENTICATION_REQUIRED);
     expect(deleteAccountFailureMessage(stale)).toContain("newer sign-in");
+    expect(deleteAccountFailureMessage(stale, true)).toContain("Sign out");
   });
 
   test("anything else is the failure's own message", () => {

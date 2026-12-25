@@ -1,6 +1,6 @@
 /**
- * What a signed-in account does with the server beyond publishing: signing
- * in with the key file, removing what it published, and deleting itself.
+ * What a signed-in account does with the server: signing in with the key
+ * file, removing what it published, ending its sessions, and deleting itself.
  * The protocol is crisp-wasm's; this module only orders the calls and
  * words the refusals for the cook.
  */
@@ -36,6 +36,27 @@ export async function logIn(
   const challenge = await server.challenge(username);
   const signature = signer.signLogin(challenge.audience, challenge.nonce);
   return server.login(challenge.nonce, signature);
+}
+
+/** The server calls a first key-file sign-in needs. */
+export interface RegistrationServer extends LoginServer {
+  register(profile: Uint8Array): Promise<string>;
+}
+
+/** Registers `profile`, unless its key already has an account, and signs in. */
+export async function registerAndLogIn(
+  server: RegistrationServer,
+  signer: LoginSigner,
+  profile: Uint8Array,
+  username: string,
+): Promise<Session> {
+  try {
+    await server.register(profile);
+  } catch (cause: unknown) {
+    // 409: this key or name is already registered — signing in decides.
+    if (!(isCrispFailure(cause) && cause.status === 409)) throw cause;
+  }
+  return logIn(server, signer, username);
 }
 
 /** The server calls deleting an account needs. */
@@ -75,6 +96,49 @@ export async function deleteAccountFreshly(
   }
 }
 
+/** The failure `code` of a publish past the account's storage quota. */
+export const QUOTA_EXCEEDED = "quota-exceeded";
+/** The failure `code` of a publish past the server's total storage. */
+export const STORAGE_FULL = "storage-full";
+
+/**
+ * Why a publish failed, for the cook: a storage refusal says what to do
+ * about it; anything else is the server's own message.
+ */
+export function publishFailureMessage(cause: unknown): string {
+  if (isCrispFailure(cause)) {
+    if (cause.code === QUOTA_EXCEEDED) {
+      return i18n.t("settings:publish.quotaExceeded");
+    }
+    if (cause.code === STORAGE_FULL) {
+      return i18n.t("settings:publish.storageFull");
+    }
+  }
+  return errorMessage(cause);
+}
+
+/**
+ * Ends every session of the account, then clears this device's session.
+ * Any failure keeps the local session so the cook can retry — except a 401:
+ * the server has already ended this device's session (typically another
+ * device's logout-all), so retrying can never succeed and the stale local
+ * session is cleared instead.
+ */
+export async function endSessionsEverywhere(
+  logoutAll: () => Promise<void>,
+  clearLocal: () => Promise<void>,
+): Promise<void> {
+  try {
+    await logoutAll();
+  } catch (cause: unknown) {
+    if (!(isCrispFailure(cause) && cause.status === 401)) throw cause;
+    log.warn("logout-all.session-already-ended", {
+      error: errorMessage(cause),
+    });
+  }
+  await clearLocal();
+}
+
 /** Why an unpublish failed, for the cook. */
 export function unpublishFailureMessage(cause: unknown): string {
   if (isCrispFailure(cause)) {
@@ -88,10 +152,20 @@ export function unpublishFailureMessage(cause: unknown): string {
   return errorMessage(cause);
 }
 
-/** Why an account deletion failed, for the cook. */
-export function deleteAccountFailureMessage(cause: unknown): string {
+/**
+ * Why an account deletion failed, for the cook. Behind an OpenID Connect
+ * provider (`oidc`) the app cannot sign in afresh by itself.
+ */
+export function deleteAccountFailureMessage(
+  cause: unknown,
+  oidc = false,
+): string {
   if (isCrispFailure(cause) && cause.code === REAUTHENTICATION_REQUIRED) {
-    return i18n.t("settings:account.reauthenticate");
+    return i18n.t(
+      oidc
+        ? "settings:account.reauthenticateOidc"
+        : "settings:account.reauthenticate",
+    );
   }
   return errorMessage(cause);
 }

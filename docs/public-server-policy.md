@@ -38,6 +38,13 @@ Observed on `master` at `0f3b707`:
   known and that `signed_at` falls in its validity window (§8.5, §11.1).
   Endorsement revocation (spec §8.8) has since been added; see §5.
 
+Since then, an operator may keep a server to its accounts: with
+`CRISP_READ_ACCESS=accounts` browsing, search, downloads, and account
+profiles need a session, and with `CRISP_OIDC_*` set, registering and
+signing in also need a login at the operator's OpenID Connect provider
+([Private servers](deployment.md#private-servers)). Both are off by default,
+and the decisions below hold in either mode.
+
 ## 1. Storage model
 
 **Bundles stay in PostgreSQL.** A bundle is one signed file whose bytes must be
@@ -156,7 +163,10 @@ backups ageing it out on the retention schedule #48 sets.
   (`sessions.created_at`), so a stolen long-lived token cannot erase an
   account. The client asks the user to sign in again with their key file
   before deleting. This reuses the existing login handshake (spec §8.7) and
-  needs no new signed message.
+  needs no new signed message. On a server that signs in through a provider
+  the client cannot do that by itself, so it asks the user to sign out and in
+  again when the session is too old. Deleting an account also deletes its
+  link to the provider's user.
 - The username becomes available again immediately. Recipes are bound to the
   author's key, not the username, so a new holder of the name cannot pass off
   as the old author's signatures.
@@ -226,7 +236,8 @@ format whose authoring happens on the client has no use for.
   sessions are deleted at suspension, and registering again with the same key
   set (the same `usr...` id) is refused. Suspension blocks the key, not the
   person: a new key is a new account, and #42's registration budget is what
-  bounds that.
+  bounds that. On a server that signs in through a provider, disabling the
+  user there blocks the person.
 
 ### 4.5 Audit
 

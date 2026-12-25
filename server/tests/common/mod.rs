@@ -42,6 +42,8 @@ pub const PLATFORM_SEED: [u8; 32] = [42u8; 32];
 
 mod mock;
 mod moderation;
+pub mod oidc;
+mod rows;
 mod suggestions;
 
 #[allow(unused_imports)] // Each test binary uses a different subset.
@@ -71,6 +73,8 @@ pub fn test_config() -> Config {
         quota: Quota::default(),
         moderation: ModerationOptions::default(),
         observability: Default::default(),
+        oidc: None,
+        read_access: Default::default(),
     }
 }
 

@@ -41,7 +41,8 @@ pub async fn second_session(h: &Harness, author: &SecretKeySet, username: &str) 
 }
 
 /// Drives both operations through 200/204, 401, and 500; their 503 is in
-/// [`super::outage`] and their 403 is [`super::UNREACHABLE`].
+/// [`super::outage`] and their 403 is [`super::UNREACHABLE`]. Then the routes
+/// that open and end sessions through a provider.
 pub async fn session_responses(coverage: &Coverage) {
     let storage = Arc::new(MockStorage::default());
     let h = Harness::covered(test_config(), Arc::clone(&storage), coverage);
@@ -71,4 +72,5 @@ pub async fn session_responses(coverage: &Coverage) {
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
     h.client.assert_conformance();
+    super::oidc::oidc_responses(coverage).await;
 }

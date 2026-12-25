@@ -18,7 +18,6 @@ import { i18n } from "../i18n";
 import {
   type CrispServer,
   errorMessage,
-  isCrispFailure,
   loadEngine,
   nowSeconds,
   type ServerInfoView,
@@ -31,7 +30,19 @@ import {
   pinnedKeys,
   revocationsAfter,
 } from "./pins";
-import { deleteAccountFreshly, logIn } from "./serverAccount";
+import {
+  beginSignIn,
+  forgetSignIn,
+  type PendingSignIn,
+  pendingSignIn,
+  redeemSignIn,
+  returnedSignIn,
+} from "./oidcSignIn";
+import {
+  deleteAccountFreshly,
+  endSessionsEverywhere,
+  registerAndLogIn,
+} from "./serverAccount";
 import { getStore, type ServerRecord } from "./store";
 
 const log = createLogger("server");
@@ -42,48 +53,12 @@ export const DEFAULT_SERVER_URL = "http://localhost:8080";
 /** The local setting naming the active server. */
 const ACTIVE_KEY = "crisp.activeServer";
 
-/** The failure `code` of a publish past the account's storage quota. */
-export const QUOTA_EXCEEDED = "quota-exceeded";
-/** The failure `code` of a publish past the server's total storage. */
-export const STORAGE_FULL = "storage-full";
-
-/**
- * Why a publish failed, for the cook: a storage refusal says what to do
- * about it; anything else is the server's own message.
- */
-export function publishFailureMessage(cause: unknown): string {
-  if (isCrispFailure(cause)) {
-    if (cause.code === QUOTA_EXCEEDED) {
-      return i18n.t("settings:publish.quotaExceeded");
-    }
-    if (cause.code === STORAGE_FULL) {
-      return i18n.t("settings:publish.storageFull");
-    }
-  }
-  return errorMessage(cause);
-}
-
-/**
- * Ends every session of the account, then clears this device's session.
- * Any failure keeps the local session so the cook can retry — except a 401:
- * the server has already ended this device's session (typically another
- * device's logout-all), so retrying can never succeed and the stale local
- * session is cleared instead.
- */
-export async function endSessionsEverywhere(
-  logoutAll: () => Promise<void>,
-  clearLocal: () => Promise<void>,
-): Promise<void> {
-  try {
-    await logoutAll();
-  } catch (cause: unknown) {
-    if (!(isCrispFailure(cause) && cause.status === 401)) throw cause;
-    log.warn("logout-all.session-already-ended", {
-      error: errorMessage(cause),
-    });
-  }
-  await clearLocal();
-}
+export {
+  endSessionsEverywhere,
+  publishFailureMessage,
+  QUOTA_EXCEEDED,
+  STORAGE_FULL,
+} from "./serverAccount";
 
 /** Where the connection stands. */
 export type ServerStatus = "idle" | "connecting" | "online" | "offline";
@@ -114,8 +89,18 @@ export interface ServerContextValue {
    * cook's own decision, after checking the new key out of band.
    */
   trustCurrentKeys(): Promise<void>;
-  /** Registers (if needed) and signs in with the unlocked identity. */
+  /**
+   * Registers (if needed) and signs in with the unlocked identity. On a
+   * server that signs in through a provider this leaves for its page, and
+   * `returned` is set once the browser is back.
+   */
   signIn(username: string): Promise<void>;
+  /** The sign-in to this server that came back from its provider. */
+  returned: PendingSignIn | null;
+  /** Finishes `returned` with the unlocked identity. */
+  finishSignIn(): Promise<void>;
+  /** Forgets this device's session after the server refused it. */
+  sessionEnded(): Promise<void>;
   /** Ends the session. */
   signOut(): Promise<void>;
   /**
@@ -133,9 +118,10 @@ export interface ServerContextValue {
    */
   unpublish(docId: string, revision: string | null): Promise<void>;
   /**
-   * Signs in again with the unlocked key file, deletes the account and
-   * everything it published on the server, then clears this device's
-   * session. The local library is untouched.
+   * Signs in again with the unlocked key file (behind a provider, uses the
+   * session at hand), deletes the account and everything it published on
+   * the server, then clears this device's session. The local library is
+   * untouched.
    */
   deleteAccount(): Promise<void>;
   /** A client for the active server, carrying the session. */
@@ -155,6 +141,9 @@ export function ServerProvider({ children }: { children: ReactNode }) {
   const [info, setInfo] = useState<ServerInfoView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [keyMismatch, setKeyMismatch] = useState(false);
+  const [returned, setReturned] = useState(() =>
+    returnedSignIn(sessionStorage, window.location, window.history),
+  );
 
   const client = useCallback(async () => {
     const engine = await loadEngine();
@@ -275,28 +264,49 @@ export function ServerProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(
     async (username: string) => {
-      const signer = identity.signer;
-      if (!signer || !identity.displayName) {
+      const { signer, displayName } = identity;
+      if (!signer || !displayName) {
         throw new Error(i18n.t("settings:server.unlockFirst"));
       }
       const engine = await loadEngine();
       const server = new engine.CrispServer(url);
-      const profile = signer.signProfile(
-        username,
-        identity.displayName,
-        nowSeconds(),
-      );
-      try {
-        await server.register(profile);
-      } catch (cause: unknown) {
-        // 409: this key or name is already registered — signing in decides.
-        if (!(isCrispFailure(cause) && cause.status === 409)) throw cause;
+      if (info?.oidc_sign_in) {
+        setReturned(null);
+        const { origin } = window.location;
+        window.location.assign(
+          await beginSignIn(server, sessionStorage, origin, url, username),
+        );
+        return;
       }
-      const session = await logIn(server, signer, username);
+      const profile = signer.signProfile(username, displayName, nowSeconds());
+      const session = await registerAndLogIn(server, signer, profile, username);
       await saveSession(session.token, username);
       log.info("signed-in", { url, userId: session.user_id });
     },
-    [identity.displayName, identity.signer, saveSession, url],
+    [identity, info, saveSession, url],
+  );
+
+  const finishSignIn = useCallback(async () => {
+    const { signer, displayName } = identity;
+    const pending = pendingSignIn(sessionStorage);
+    if (!signer || !displayName || pending?.url !== url) return;
+    // Forgotten first: whatever comes of it, the code is good once.
+    forgetSignIn(sessionStorage);
+    setReturned(null);
+    const engine = await loadEngine();
+    const session = await redeemSignIn(
+      new engine.CrispServer(url),
+      signer,
+      signer.signProfile(pending.username, displayName, nowSeconds()),
+      pending,
+    );
+    await saveSession(session.token, pending.username);
+    log.info("signed-in", { url, userId: session.user_id, oidc: true });
+  }, [identity, saveSession, url]);
+
+  const sessionEnded = useCallback(
+    () => saveSession(undefined, undefined),
+    [saveSession],
   );
 
   const signOut = useCallback(async () => {
@@ -333,14 +343,18 @@ export function ServerProvider({ children }: { children: ReactNode }) {
   const deleteAccount = useCallback(async () => {
     const signer = identity.signer;
     const username = record?.username;
-    if (!signer || !username) {
-      throw new Error(i18n.t("settings:account.unlockToConfirm"));
+    if (info?.oidc_sign_in) {
+      await (await client()).deleteAccount();
+    } else {
+      if (!signer || !username) {
+        throw new Error(i18n.t("settings:account.unlockToConfirm"));
+      }
+      const engine = await loadEngine();
+      await deleteAccountFreshly(new engine.CrispServer(url), signer, username);
     }
-    const engine = await loadEngine();
-    await deleteAccountFreshly(new engine.CrispServer(url), signer, username);
     log.info("account-deleted", { url, username });
     await saveSession(undefined, undefined);
-  }, [identity.signer, record, saveSession, url]);
+  }, [client, identity.signer, info, record, saveSession, url]);
 
   const value = useMemo<ServerContextValue>(
     () => ({
@@ -354,6 +368,9 @@ export function ServerProvider({ children }: { children: ReactNode }) {
       refresh,
       trustCurrentKeys,
       signIn,
+      returned: returned?.url === url ? returned : null,
+      finishSignIn,
+      sessionEnded,
       signOut,
       signOutEverywhere,
       publish,
@@ -373,6 +390,9 @@ export function ServerProvider({ children }: { children: ReactNode }) {
       refresh,
       trustCurrentKeys,
       signIn,
+      returned,
+      finishSignIn,
+      sessionEnded,
       signOut,
       signOutEverywhere,
       publish,

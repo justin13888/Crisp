@@ -18,6 +18,7 @@ use kynos::prelude::*;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::auth::Reader;
 use crate::db::recipe_index;
 use crate::error::{BadRequest, Internal};
 use crate::index::AuthorRef;
@@ -247,10 +248,12 @@ impl SearchParams {
 ///
 /// Shares the query budget with search, per client address (see
 /// [`crate::limits`]).
+///
+/// Public unless `CRISP_READ_ACCESS=accounts`, which asks for a session.
 #[kynos::get("/recipes")]
-#[kynos::public]
-#[tracing::instrument(level = "debug", skip(storage, throttle))]
+#[tracing::instrument(level = "debug", skip(_reader, storage, throttle))]
 pub async fn browse(
+    _reader: Reader,
     Inject(storage): Inject<Store>,
     Inject(throttle): Inject<Throttle>,
     origin: Forwarded,
@@ -270,10 +273,12 @@ pub async fn browse(
 ///
 /// Shares the query budget with browse, per client address (see
 /// [`crate::limits`]).
+///
+/// Public unless `CRISP_READ_ACCESS=accounts`, which asks for a session.
 #[kynos::get("/search")]
-#[kynos::public]
-#[tracing::instrument(level = "debug", skip(storage, throttle))]
+#[tracing::instrument(level = "debug", skip(_reader, storage, throttle))]
 pub async fn search(
+    _reader: Reader,
     Inject(storage): Inject<Store>,
     Inject(throttle): Inject<Throttle>,
     origin: Forwarded,

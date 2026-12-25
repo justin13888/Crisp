@@ -2,9 +2,10 @@
 //! Every row is keyed by [`session_digest`], never by the token itself.
 
 use sea_orm::ActiveValue::Set;
-use sea_orm::sea_query::Query;
+use sea_orm::sea_query::{Expr, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
+    Select,
 };
 use sha2::{Digest, Sha256};
 
@@ -46,6 +47,11 @@ pub(super) async fn valid(
     conn: &impl ConnectionTrait,
     token: &str,
 ) -> Result<Option<session::Model>, DbErr> {
+    find_valid(token).one(conn).await
+}
+
+/// The query behind [`valid`].
+fn find_valid(token: &str) -> Select<session::Entity> {
     let suspended = Query::select()
         .column(suspension::Column::UsrId)
         .from(suspension::Entity)
@@ -53,8 +59,21 @@ pub(super) async fn valid(
     session::Entity::find_by_id(session_digest(token))
         .filter(session::Column::ExpiresAt.gt(now_epoch()))
         .filter(session::Column::UsrId.not_in_subquery(suspended))
-        .one(conn)
-        .await
+}
+
+/// [`valid`], for a session issued through the OpenID Connect provider
+/// `issuer` only: one from before the server required it, or from another
+/// provider, no longer authenticates.
+pub(super) async fn valid_from(
+    conn: &impl ConnectionTrait,
+    token: &str,
+    issuer: &str,
+) -> Result<Option<session::Model>, DbErr> {
+    let linked = Expr::cust_with_values(
+        "EXISTS (SELECT 1 FROM oidc_sessions o WHERE o.token = sessions.token AND o.issuer = $1)",
+        [issuer],
+    );
+    find_valid(token).filter(linked).one(conn).await
 }
 
 /// Deletes the session for the presented `token`.

@@ -1,6 +1,6 @@
 //! The API error vocabulary and its RFC 9457 projection.
 //!
-//! Every failure a handler can produce is one of fifteen *kinds*, each a struct
+//! Every failure a handler can produce is one of sixteen *kinds*, each a struct
 //! deriving [`kynos::ApiError`] with a fixed status and a stable,
 //! machine-readable `code` extension member:
 //!
@@ -13,6 +13,7 @@
 //! | [`ReauthenticationRequired`] | 403    | `reauthentication_required` |
 //! | [`QuotaExceeded`]            | 403    | `quota_exceeded`            |
 //! | [`AccountSuspended`]         | 403    | `account_suspended`         |
+//! | [`OidcRequired`]             | 403    | `oidc_required`             |
 //! | [`Conflict`]                 | 409    | `conflict`                  |
 //! | [`RemovedConflict`]          | 409    | `removed`                   |
 //! | [`Removed`]                  | 410    | `removed`                   |
@@ -36,10 +37,12 @@ use kynos::ApiError;
 
 mod extension;
 mod moderation;
+mod oidc;
 mod quota;
 
 pub use extension::ReportExtension;
 pub use moderation::{AccountSuspended, ReauthenticationRequired, Removed, RemovedConflict};
+pub use oidc::OidcRequired;
 pub use quota::{QuotaExceeded, StorageFull};
 
 /// The `type` URI prefix every Crisp problem shares.
@@ -71,6 +74,8 @@ pub mod code {
     pub const REMOVED: &str = "removed";
     /// The account is suspended: it cannot sign in or register again.
     pub const ACCOUNT_SUSPENDED: &str = "account_suspended";
+    /// The sign-in needs a login at the server's OpenID Connect provider.
+    pub const OIDC_REQUIRED: &str = "oidc_required";
     /// An unexpected server-side failure.
     pub const INTERNAL: &str = "internal";
     /// The database is unreachable or overloaded; retry later.

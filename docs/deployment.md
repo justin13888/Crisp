@@ -117,7 +117,8 @@ ConfigMap. The full variable list is in the
 [README](../README.md#server-configuration).
 
 **The Secret** holds `CRISP_DATABASE_URL` and `CRISP_PLATFORM_SEED` (and,
-during a rotation, `CRISP_PLATFORM_RETIRED_SEEDS`). Create it from values read
+during a rotation, `CRISP_PLATFORM_RETIRED_SEEDS`; on a
+[private server](#private-servers), `CRISP_OIDC_CLIENT_SECRET`). Create it from values read
 off the terminal, so neither reaches shell history or a process's arguments:
 
 ```bash
@@ -157,6 +158,7 @@ data:
   # CRISP_VERIFY_CONCURRENCY, CRISP_SESSION_TTL_SECS, CRISP_QUOTA_*,
   # CRISP_MAX_STORED_BYTES, CRISP_HEADER_TIMEOUT_SECS,
   # CRISP_BODY_IDLE_TIMEOUT_SECS, CRISP_MAX_CONNECTIONS, CRISP_DB_*,
+  # CRISP_READ_ACCESS and CRISP_OIDC_* (see "Private servers" below),
   # CRISP_LIMIT_* (see "Rate limits" below), RUST_LOG.
 ```
 
@@ -234,6 +236,59 @@ set `externalTrafficPolicy: Local` on the controller's own Service, or accept
 the PROXY protocol from the load balancer, or every client arrives as a node
 address. The full trust model is in the
 [README](../README.md#ingress-and-client-addresses).
+
+### Private servers
+
+Two settings, independent of each other, keep a server to people you know:
+
+- `CRISP_READ_ACCESS=accounts` makes browsing, searching, downloading, and
+  reading account profiles need a session. Health, readiness, `server-info`,
+  platform keys, the revocation list, and the sign-in routes stay open. On
+  its own it does not decide who may have an account: registration is open.
+- `CRISP_OIDC_*` makes registering and signing in need a login at your OpenID
+  Connect provider as well as the Crisp key, so the provider decides who may
+  have an account.
+
+**Set up the provider.** Register a confidential web client that uses the
+authorization code flow with PKCE, and give it:
+
+| At the provider | Value |
+| --- | --- |
+| Redirect URL | `https://api.example.com/api/v1/auth/oidc/callback`, also in `CRISP_OIDC_REDIRECT_URL` |
+| Back-channel logout URL | `https://api.example.com/api/v1/auth/oidc/backchannel-logout` |
+| Client authentication | `client_secret_basic` or `client_secret_post` |
+| ID and logout token signatures | EdDSA (Ed25519), ECDSA, RSA, or ML-DSA-65 (RFC 9964) |
+
+Then set `CRISP_OIDC_ISSUER`, exactly as the provider's discovery document
+spells it, `CRISP_OIDC_CLIENT_ID`, and `CRISP_OIDC_REDIRECT_URL` in the
+ConfigMap and `CRISP_OIDC_CLIENT_SECRET` in the Secret. Both URLs must be
+`https`, except on a loopback address. A web client on another origin than
+the redirect URL must be listed in `CRISP_ALLOWED_ORIGINS`: a sign-in returns
+the browser only to one of those.
+
+The pod must reach the provider over HTTPS for discovery, its keys, and the
+code exchange, and the provider must reach the logout URL through the
+ingress. Allow both where a NetworkPolicy or firewall is in the way.
+
+What to expect:
+
+- **Turning it on ends every session** made with the key alone. Existing
+  accounts are kept, and each is linked to the provider user who next signs
+  in with its key. One user may link several keys; a key belongs to one user.
+- **Turning it on is not instant across replicas.** Until a rolling update
+  has replaced the last pod, that pod still admits key-only sign-ins and
+  anonymous reads. Scale to zero first if that matters.
+- **A session lasts 24 hours** (`CRISP_OIDC_SESSION_TTL_SECS`) and ends at once
+  when the provider delivers a logout. A provider that never calls the logout
+  URL leaves removed users in for at most that long.
+- **A provider outage stops new sign-ins only.** Existing sessions keep
+  working. Logouts sent meanwhile are answered `503` while the server cannot
+  verify them, and a provider that does not retry has lost them.
+- **Changing the issuer locks existing accounts out**: each stays linked to
+  the user it had at the old one, and sessions from the old one end. Remove
+  the accounts' rows in `oidc_identities` to let them link again.
+- **`crisp-mcp` cannot sign in** to a server with a provider yet: it signs in
+  with the key alone.
 
 ## First deployment
 

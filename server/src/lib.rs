@@ -21,6 +21,8 @@
 //! - [`platform`] — the server's endorsement signing key.
 //! - [`error`] — the API error kinds and their RFC 9457 projection.
 //! - [`auth`] — crypto-bound account registration, challenge, and login.
+//! - [`oidc`] — sign-in through an OpenID Connect provider, and its
+//!   back-channel logout.
 //! - [`bundles`] — bundle publication, endorsement, and retrieval.
 //! - [`quota`] — per-account storage quotas, the server cap, and usage.
 //! - [`moderation`] — reports, takedowns, suspension, and their audit trail.
@@ -44,6 +46,7 @@ pub mod ingredients;
 pub mod limits;
 pub mod metrics;
 pub mod moderation;
+pub mod oidc;
 pub mod platform;
 pub mod purge;
 pub mod quota;
@@ -65,6 +68,7 @@ use kynos::server::shutdown::Shutdown;
 use crate::config::Config;
 use crate::limits::{Limiter, PgLimiter};
 use crate::metrics::exporter::{Exporter, MetricsListener, Pool, PoolProbe};
+use crate::oidc::HttpTransport;
 use crate::platform::PlatformKey;
 use crate::purge::Purger;
 use crate::state::App;
@@ -72,6 +76,18 @@ use crate::storage::{PgStorage, Storage};
 
 /// How long in-flight requests may drain after a shutdown signal.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Makes `aws-lc-rs` the process's rustls provider, unless one is installed.
+///
+/// The binary links two (`ring` for PostgreSQL, `aws-lc-rs` for the OpenID
+/// Connect provider), and rustls panics rather than choose where a caller
+/// asks for the default, as the driver's `sslmode=verify-ca` does. So it must
+/// run before the first connection.
+fn install_crypto_provider() {
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let installed = provider.install_default().is_ok();
+    tracing::debug!(installed, "rustls default provider: aws-lc-rs");
+}
 
 /// Boots the server: loads configuration, connects to PostgreSQL, applies
 /// pending migrations under the migration advisory lock (so replicas
@@ -97,6 +113,7 @@ pub async fn run() -> eyre::Result<()> {
     let config = Arc::new(Config::from_env()?);
     tracing::info!(bind = %config.bind_addr, "starting crisp-server");
     config.moderation.log_startup();
+    install_crypto_provider();
 
     let pool = &config.database;
     tracing::info!(
@@ -126,8 +143,20 @@ pub async fn run() -> eyre::Result<()> {
     let pool: Arc<dyn PoolProbe> = Arc::new(db.get_postgres_connection_pool().clone());
     let limiter: Arc<dyn Limiter> = Arc::new(PgLimiter::new(db.clone()));
     let storage: Arc<dyn Storage> = Arc::new(PgStorage::new(db));
-    let app = App::new(Arc::clone(&storage), platform, Arc::clone(&config))
+    let mut app = App::new(Arc::clone(&storage), platform, Arc::clone(&config))
         .with_limiter(Arc::clone(&limiter));
+    if let Some(oidc) = &config.oidc {
+        app = app.with_oidc(Arc::new(HttpTransport::new()?));
+        tracing::info!(
+            issuer = oidc.issuer.as_str(),
+            redirect_url = oidc.redirect_url.as_str(),
+            session_ttl_secs = oidc.session_ttl_secs,
+            "sign-in goes through an OpenID Connect provider"
+        );
+    } else {
+        tracing::info!("sign-in needs a Crisp key only (CRISP_OIDC_ISSUER is unset)");
+    }
+    tracing::info!(read_access = %config.read_access, "read access");
     let metrics = app.metrics.clone();
     let service = router(&config.http)
         .observe(metrics.observer())

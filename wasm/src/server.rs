@@ -13,10 +13,12 @@ use crate::boundary::{encode_hex, failure, from_js, to_js};
 use crate::format::version_text;
 use crate::revocation::revocations_view;
 
+mod oidc;
 mod problem;
 mod suggestion;
 mod views;
 
+pub use oidc::OidcLogin;
 use problem::server_failure;
 pub use suggestion::{FiledSuggestion, IngredientSuggestion, SuggestionKind, SuggestionStatus};
 pub use views::{
@@ -116,6 +118,8 @@ impl CrispServer {
                 platform_user_id,
                 abuse_contact: info.abuse_contact,
                 terms_url: info.terms_url,
+                oidc_sign_in: info.oidc_sign_in.unwrap_or(false),
+                reads_need_account: info.reads_need_account.unwrap_or(false),
             })
         })
     }

@@ -118,6 +118,18 @@ describe("AccountDeletion", () => {
     expect(() => button(host, "Sign in again and delete")).toThrow();
   });
 
+  test("behind a provider the session at hand is enough", async () => {
+    signedIn(async () => {}, "locked");
+    context = {
+      ...context,
+      info: { oidc_sign_in: true } as ServerContextValue["info"],
+    };
+    const host = await render();
+    await click(button(host, "Delete account"));
+    await click(button(host, "Delete for good"));
+    expect(calls).toEqual(["deleteAccount"]);
+  });
+
   test("says why when the server refuses, and allows a retry", async () => {
     signedIn(async () => {
       const error = new Error("too old");

@@ -15,9 +15,10 @@ use crisp_server::error::code;
 use crisp_server::quota::{Quota, Usage};
 use crisp_server::state::App;
 use crisp_server::storage::{
-    BundleInsertError, FileReport, FileSuggestion, InsertError, Lift, Moderation, NewReport,
-    NewSuggestion, NewSuspension, NewTakedown, PurgeCounts, Resolve, ResolveSuggestion,
-    SearchQuery, Storage, Suggestions, Suspend, TakeDown, Unpublish,
+    BundleInsertError, FileReport, FileSuggestion, InsertError, Lift, LinkError, LinkedSession,
+    Moderation, NewCode, NewLogin, NewLogout, NewReport, NewSuggestion, NewSuspension, NewTakedown,
+    OidcStore, PurgeCounts, Resolve, ResolveSuggestion, SearchQuery, SignInCode, StartedLogin,
+    Storage, Suggestions, Suspend, TakeDown, Unpublish,
 };
 use kynos::http::StatusCode;
 use kynos::test::{Coverage, TestClient, TestResponse};
@@ -30,7 +31,7 @@ use crate::common::{
 
 /// A [`Storage`] whose database is unreachable: every call fails the way an
 /// exhausted or disconnected pool does.
-struct DownStorage;
+pub struct DownStorage;
 
 /// The error a pool reports when no connection can be had in time.
 fn down() -> DbErr {
@@ -102,6 +103,46 @@ impl Storage for DownStorage {
         Err(down())
     }
     async fn search(&self, _: &SearchQuery) -> Result<Vec<recipe_index::Model>, DbErr> {
+        Err(down())
+    }
+}
+
+#[async_trait]
+impl OidcStore for DownStorage {
+    async fn begin_login(&self, _: NewLogin) -> Result<(), DbErr> {
+        Err(down())
+    }
+    async fn take_login(&self, _: &str) -> Result<Option<StartedLogin>, DbErr> {
+        Err(down())
+    }
+    async fn issue_code(&self, _: NewCode) -> Result<bool, DbErr> {
+        Err(down())
+    }
+    async fn sign_in_code(&self, _: &str) -> Result<Option<SignInCode>, DbErr> {
+        Err(down())
+    }
+    async fn create_linked_account(
+        &self,
+        _: account::ActiveModel,
+        _: &str,
+    ) -> Result<(), LinkError> {
+        Err(down().into())
+    }
+    async fn create_linked_session(
+        &self,
+        _: session::ActiveModel,
+        _: &str,
+    ) -> Result<LinkedSession, DbErr> {
+        Err(down())
+    }
+    async fn valid_linked_session(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<session::Model>, DbErr> {
+        Err(down())
+    }
+    async fn record_logout(&self, _: NewLogout) -> Result<Option<u64>, DbErr> {
         Err(down())
     }
 }
@@ -238,14 +279,7 @@ pub async fn probes_and_outages(coverage: &Coverage) {
     );
     let login = json!({ "nonce": "00", "signature": "00" });
     assert_unavailable(&c.post("/api/v1/auth/login").json(&login).send().await);
-    for path in [
-        "/api/v1/accounts/usr1down",
-        "/api/v1/bundles/doc1down",
-        "/api/v1/bundles/doc1down/rev1down",
-        "/api/v1/recipes",
-        "/api/v1/search",
-        "/api/v1/revocations",
-    ] {
+    for path in super::READS.into_iter().chain(["/api/v1/revocations"]) {
         assert_unavailable(&c.get(path).send().await);
     }
 
