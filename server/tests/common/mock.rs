@@ -1,7 +1,7 @@
 //! The in-memory [`MockStorage`]: every [`Storage`] operation over plain
 //! vectors behind a mutex, with per-operation fault injection.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
@@ -79,6 +79,28 @@ impl Inner {
         (self.sessions.iter())
             .find(|s| s.token == digest && s.expires_at > now && !suspended(&s.usr_id))
             .cloned()
+    }
+
+    /// The latest bundle of `doc_id`; of a tie, the one stored last.
+    fn latest(&self, doc_id: &str) -> Option<&bundle::Model> {
+        let revisions = self.bundles.iter().filter(|b| b.doc_id == doc_id);
+        revisions.max_by_key(|b| b.published_at)
+    }
+
+    /// A page of documents, newest first: the first row of each one's latest
+    /// revision.
+    fn listed(&self, limit: u64, offset: u64) -> Vec<recipe_index::Model> {
+        let mut seen = HashSet::new();
+        let mut rows: Vec<_> = (self.recipes.iter())
+            .filter(|r| {
+                let latest = self.latest(&r.doc_id);
+                latest.is_some_and(|b| b.content_hash == r.bundle_hash) && seen.insert(&r.doc_id)
+            })
+            .cloned()
+            .collect();
+        rows.sort_by_key(|r| std::cmp::Reverse(r.modified_at));
+        let page = rows.into_iter().skip(offset as usize);
+        page.take(limit as usize).collect()
     }
 }
 
@@ -398,15 +420,7 @@ impl Storage for MockStorage {
 
     async fn bundle_latest(&self, doc_id: &str) -> Result<Option<bundle::Model>, DbErr> {
         self.check("bundle_latest")?;
-        Ok(self
-            .inner
-            .lock()
-            .unwrap()
-            .bundles
-            .iter()
-            .filter(|b| b.doc_id == doc_id)
-            .max_by_key(|b| b.published_at)
-            .cloned())
+        Ok(self.inner.lock().unwrap().latest(doc_id).cloned())
     }
 
     async fn bundle_exact(
@@ -427,20 +441,15 @@ impl Storage for MockStorage {
 
     async fn browse(&self, limit: u64, offset: u64) -> Result<Vec<recipe_index::Model>, DbErr> {
         self.check("browse")?;
-        let mut rows = self.inner.lock().unwrap().recipes.clone();
-        rows.sort_by_key(|r| std::cmp::Reverse(r.modified_at));
-        Ok(rows
-            .into_iter()
-            .skip(offset as usize)
-            .take(limit as usize)
-            .collect())
+        Ok(self.inner.lock().unwrap().listed(limit, offset))
     }
 
-    /// Records the query and returns every row unfiltered (the SQL matches).
+    /// Records the query and lists as [`Storage::browse`] does, unfiltered
+    /// (the SQL matches).
     async fn search(&self, query: &SearchQuery) -> Result<Vec<recipe_index::Model>, DbErr> {
         self.check("search")?;
         let mut inner = self.inner.lock().unwrap();
         inner.searches.push(query.clone());
-        Ok(inner.recipes.clone())
+        Ok(inner.listed(query.limit, query.offset))
     }
 }
