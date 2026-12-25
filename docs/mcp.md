@@ -36,7 +36,9 @@ This puts the `crisp-mcp` binary in `~/.cargo/bin`.
 | `CRISP_DISPLAY_NAME` | saving | The name recipes are signed under |
 | `CRISP_LIBRARY_DIR` | — | Where `.crisp` files are stored (default `$XDG_DATA_HOME/crisp/library`, else `~/.local/share/crisp/library`) |
 | `CRISP_SERVER_URL` | publishing, searching | A Crisp server, e.g. `https://crisp.example` |
-| `CRISP_SERVER_USERNAME` | publishing | The username your identity is registered under on that server |
+| `CRISP_SERVER_USERNAME` | publishing, searching | The username your identity is registered under on that server |
+| `CRISP_DEVICE_KEY_FILE` | — | This machine's device key, made on first need (default `$XDG_DATA_HOME/crisp/device.key`, else `~/.local/share/crisp/device.key`); used only on [servers that sign in through a provider](#servers-that-sign-in-through-a-provider) |
+| `CRISP_DEVICE_NAME` | — | The name you see when you approve this machine, up to 64 characters (default `crisp-mcp on HOSTNAME`) |
 | `CRISP_LOG` / `CRISP_LOG_FORMAT` | — | Log filter (default `info`) / `json` for JSON lines; logs go to stderr |
 
 Nothing is required to start. Without a key, the model can still validate
@@ -75,6 +77,38 @@ points to. An inline `CRISP_KEY_PASSPHRASE` has no file to check. Signing
 recipes as you is exactly what this key is for, so treat any client you give
 `crisp-mcp` to as acting in your name.
 
+### Servers that sign in through a provider
+
+Some servers ask for a login at an OpenID Connect provider as well as your
+key ([Private servers](deployment.md#private-servers)). `crisp-mcp` has no
+browser to log in with, so you approve each machine once:
+
+1. Sign in to the server in the web app, once, so your account is linked to
+   the provider.
+2. Ask the model for `crisp_status`, or for anything that uses the server. It
+   answers with a code such as `BCDF-GHJK`, this machine's name, and the
+   fingerprint of its device key. The code works for 15 minutes; after that,
+   ask again for a new one.
+3. In the web app, open *Settings → Devices* and enter the code. Check that
+   the name and fingerprint shown are the ones `crisp-mcp` reported, then
+   approve.
+
+From then on `crisp-mcp` signs in by itself, for an hour at a time, with your
+identity key and the device key together. It stops when you remove the device
+under *Settings → Devices*, when your account is suspended, or when you have
+not signed in to the web app through the provider for 30 days; signing in
+there starts it again. The server's operator can change both times. Signing
+out of the provider does not affect it.
+
+The device key is a file of its own, separate from your identity key and made
+the first time a server needs it. It is held to the same rule: `crisp-mcp`
+makes it with mode `600` and refuses it if its group or other users can read
+or write it. Do not copy it to another machine. Deleting it makes this
+machine a new device that you approve again.
+
+On a server that keeps its recipes to accounts, `crisp-mcp` also signs in to
+search and download. On any other it reads without signing in.
+
 ### Claude Code
 
 ```bash
@@ -111,7 +145,7 @@ with the skills that call it.
 
 | Tool | What it does |
 | --- | --- |
-| `crisp_status` | Reports the signing identity, the library, and the server, plus the course, diet, and allergen codes and unit words a draft may use. The unit words are every spelling crisp-core's unit catalogue converts, so they track the catalogue |
+| `crisp_status` | Reports the signing identity, the library, and the server (including why it cannot be used, and the code of an approval this machine waits for), plus the course, diet, and allergen codes and unit words a draft may use. The unit words are every spelling crisp-core's unit catalogue converts, so they track the catalogue |
 | `validate_recipe` | Checks a draft without saving it. Returns every problem with a JSON Pointer into the draft |
 | `save_recipe` | Signs a draft and stores it in the library. With `based_on`, the save is a revision of your own recipe or a fork of someone else's, which credits the original |
 | `list_recipes` | Lists the library, optionally filtered by a query |

@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::draft::{DraftIssue, RecipeDraft};
-use crate::gateway::SearchHit;
+use crate::gateway::{PendingApproval, SearchHit};
 
 /// `validate_recipe` input.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -82,6 +82,13 @@ pub struct StatusOutput {
     /// The configured server, if any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
+    /// The approval this machine waits for: the user enters its code in the
+    /// web app, under Settings, after comparing the name and fingerprint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_approval: Option<PendingApproval>,
+    /// Why the server cannot be used, when it cannot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_problem: Option<String>,
     /// Codes and units drafts may use.
     pub vocabulary: Vocabulary,
 }

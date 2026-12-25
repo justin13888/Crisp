@@ -3,6 +3,7 @@
 
 use sea_orm::DbErr;
 
+use crate::db::session;
 use crate::storage::InsertError;
 
 /// A login being sent to the provider.
@@ -120,6 +121,16 @@ impl LogoutScope {
             _ => Ends::No,
         }
     }
+}
+
+/// A session on a server that signs in through a provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderSession {
+    /// The session.
+    pub session: session::Model,
+    /// The approved device it was issued to, by the fingerprint of its key;
+    /// `None` for one its owner opened through the provider.
+    pub device: Option<String>,
 }
 
 /// The outcome of issuing a session for a code.

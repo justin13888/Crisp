@@ -8,9 +8,16 @@ use openidconnect::url::{Host, Url};
 use openidconnect::{ClientId, ClientSecret, IssuerUrl, RedirectUrl};
 
 use super::parse::parse_positive;
+use crate::storage::Validity;
 
 /// The default lifetime of a session signed in through the provider: 24 hours.
 pub const DEFAULT_OIDC_SESSION_TTL_SECS: i64 = 24 * 60 * 60;
+
+/// The default lifetime of an approved device's session: one hour.
+pub const DEFAULT_DEVICE_SESSION_TTL_SECS: i64 = 60 * 60;
+/// How long a device's approval outlasts its owner's last sign-in through
+/// the provider by default: 30 days.
+pub const DEFAULT_DEVICE_APPROVAL_TTL_SECS: i64 = 30 * 24 * 60 * 60;
 
 /// What the configured redirect URL's path must end with: the callback route.
 const CALLBACK_PATH: &str = "/auth/oidc/callback";
@@ -31,6 +38,23 @@ pub struct OidcOptions {
     pub redirect_url: RedirectUrl,
     /// How long a session lasts, in seconds (`CRISP_OIDC_SESSION_TTL_SECS`).
     pub session_ttl_secs: i64,
+    /// How long an approved device's session lasts, in seconds
+    /// (`CRISP_DEVICE_SESSION_TTL_SECS`).
+    pub device_session_ttl_secs: i64,
+    /// How long a device stays approved after its owner's last sign-in
+    /// through the provider, in seconds (`CRISP_DEVICE_APPROVAL_TTL_SECS`).
+    pub device_approval_ttl_secs: i64,
+}
+
+impl OidcOptions {
+    /// Which device approvals count at `now` (epoch seconds).
+    #[must_use]
+    pub fn device_validity(&self, now: i64) -> Validity<'_> {
+        Validity {
+            issuer: self.issuer.as_str(),
+            signed_in_after: now.saturating_sub(self.device_approval_ttl_secs),
+        }
+    }
 }
 
 /// Who may read published recipes (`CRISP_READ_ACCESS`).
@@ -82,7 +106,7 @@ pub(super) fn read_access(set: &impl Fn(&str) -> Option<String>) -> eyre::Result
 ///
 /// Returns an error if only some of the four required variables are set, a
 /// URL is malformed or not `https` (`http` is accepted for a loopback host,
-/// for development), or the session lifetime is not positive.
+/// for development), or a lifetime is not positive.
 pub(super) fn oidc(set: &impl Fn(&str) -> Option<String>) -> eyre::Result<Option<OidcOptions>> {
     const REQUIRED: [&str; 4] = [
         "CRISP_OIDC_ISSUER",
@@ -90,10 +114,20 @@ pub(super) fn oidc(set: &impl Fn(&str) -> Option<String>) -> eyre::Result<Option
         "CRISP_OIDC_CLIENT_SECRET",
         "CRISP_OIDC_REDIRECT_URL",
     ];
-    const TTL: &str = "CRISP_OIDC_SESSION_TTL_SECS";
+    const LIFETIMES: [(&str, i64); 3] = [
+        ("CRISP_OIDC_SESSION_TTL_SECS", DEFAULT_OIDC_SESSION_TTL_SECS),
+        (
+            "CRISP_DEVICE_SESSION_TTL_SECS",
+            DEFAULT_DEVICE_SESSION_TTL_SECS,
+        ),
+        (
+            "CRISP_DEVICE_APPROVAL_TTL_SECS",
+            DEFAULT_DEVICE_APPROVAL_TTL_SECS,
+        ),
+    ];
     let values = REQUIRED.map(|key| set(key).map(|value| value.trim().to_owned()));
-    let ttl = set(TTL);
-    if values.iter().all(Option::is_none) && ttl.is_none() {
+    let lifetimes = LIFETIMES.map(|(key, default)| (key, set(key), default));
+    if values.iter().all(Option::is_none) && lifetimes.iter().all(|(_, set, _)| set.is_none()) {
         return Ok(None);
     }
     let [Some(issuer), Some(id), Some(secret), Some(redirect)] = values else {
@@ -107,13 +141,17 @@ pub(super) fn oidc(set: &impl Fn(&str) -> Option<String>) -> eyre::Result<Option
             "CRISP_OIDC_REDIRECT_URL must end with /api/v1{CALLBACK_PATH}, got {redirect:?}"
         ));
     }
+    let [session, device_session, device_approval] =
+        lifetimes.map(|(key, value, default)| parse_positive(key, value, default));
     Ok(Some(OidcOptions {
         issuer: IssuerUrl::new(issuer).wrap_err("CRISP_OIDC_ISSUER is not a URL")?,
         client_id: ClientId::new(id),
         client_secret: ClientSecret::new(secret),
         redirect_url: RedirectUrl::new(redirect)
             .wrap_err("CRISP_OIDC_REDIRECT_URL is not a URL")?,
-        session_ttl_secs: parse_positive(TTL, ttl, DEFAULT_OIDC_SESSION_TTL_SECS)?,
+        session_ttl_secs: session?,
+        device_session_ttl_secs: device_session?,
+        device_approval_ttl_secs: device_approval?,
     }))
 }
 
@@ -184,14 +222,35 @@ mod tests {
     }
 
     #[test]
+    fn device_lifetimes_default_to_an_hour_and_thirty_days() {
+        let options = load(&FULL).unwrap().expect("on");
+        assert_eq!(options.device_session_ttl_secs, 3_600);
+        assert_eq!(options.device_approval_ttl_secs, 2_592_000);
+        let validity = options.device_validity(2_592_010);
+        assert_eq!(validity.issuer, "https://id.example");
+        assert_eq!(validity.signed_in_after, 10);
+
+        let options = load(&with("CRISP_DEVICE_SESSION_TTL_SECS", "60")).unwrap();
+        assert_eq!(options.unwrap().device_session_ttl_secs, 60);
+        let options = load(&with("CRISP_DEVICE_APPROVAL_TTL_SECS", "61")).unwrap();
+        assert_eq!(options.unwrap().device_approval_ttl_secs, 61);
+    }
+
+    #[test]
     fn half_a_configuration_is_refused() {
         for (missing, (name, _)) in FULL.iter().enumerate() {
             let mut vars = FULL.to_vec();
             vars.remove(missing);
             assert!(load(&vars).is_err(), "without {name}");
         }
-        assert!(load(&[("CRISP_OIDC_SESSION_TTL_SECS", "60")]).is_err());
-        assert!(load(&with("CRISP_OIDC_SESSION_TTL_SECS", "0")).is_err());
+        for lifetime in [
+            "CRISP_OIDC_SESSION_TTL_SECS",
+            "CRISP_DEVICE_SESSION_TTL_SECS",
+            "CRISP_DEVICE_APPROVAL_TTL_SECS",
+        ] {
+            assert!(load(&[(lifetime, "60")]).is_err(), "{lifetime} alone");
+            assert!(load(&with(lifetime, "0")).is_err(), "{lifetime}=0");
+        }
     }
 
     #[test]

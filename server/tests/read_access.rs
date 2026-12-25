@@ -123,6 +123,7 @@ fn every_unguarded_route_is_deliberately_open() {
         "get revocations",
         "get server-info",
         "post auth/challenge",
+        "post auth/devices/login",
         "post auth/login",
         "post auth/oidc/backchannel-logout",
         "post auth/oidc/login",

@@ -1,31 +1,33 @@
 //! The Crisp server, behind a trait: publishing, downloading, and searching
 //! through the spargen-generated client, signed in as the user's identity.
 //!
-//! Sign-in is challenge → signature → bearer token, done on first need and
-//! once more if the server later answers 401. Accounts are never created
-//! here: registering is a deliberate act the user takes in the web app.
+//! Sign-in ([`sign_in`]) is challenge → signature → bearer token, done on
+//! first need and once more if the server later answers 401. Reading is
+//! anonymous until the server answers 401. Accounts are never created here:
+//! registering is a deliberate act the user takes in the web app.
 //!
 //! Every request is bounded by [`Limits`]: an overall timeout from connect
 //! to the last body byte, and a cap on the response body's size.
 
 mod bounded;
+mod sign_in;
 
 use std::sync::Arc;
 use std::time::Instant;
 
 use async_trait::async_trait;
-use crisp_core::sign::login_message;
 use schemars::JsonSchema;
-use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
-use tracing::{Instrument as _, debug, info, info_span};
+use tracing::info;
 
-use crate::api::{self, types};
+use crate::api;
 use crate::config::ServerConfig;
+use crate::device::Device;
 use crate::signer::Signer;
 
 pub use bounded::{Limits, MAX_RESPONSE_BYTES, REQUEST_TIMEOUT, TooLarge};
+pub use sign_in::{PendingApproval, SignInState};
 
 /// A server operation that failed, in words an LLM can relay.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -94,6 +96,12 @@ pub trait Gateway: Send + Sync {
 
     /// Searches published recipes.
     async fn search(&self, query: SearchQuery) -> Result<Vec<SearchHit>, GatewayError>;
+
+    /// Whether the server can be signed in to, or what it waits for. A
+    /// server with nothing to report is the default.
+    async fn sign_in_state(&self) -> SignInState {
+        SignInState::default()
+    }
 }
 
 /// The gateway when no server is configured: every call explains the setup.
@@ -128,6 +136,7 @@ pub struct HttpGateway {
     limits: Limits,
     client: api::Client,
     signer: Arc<Signer>,
+    device: Option<Device>,
     session: Mutex<Option<api::Client>>,
 }
 
@@ -210,8 +219,17 @@ impl HttpGateway {
             limits,
             client,
             signer,
+            device: None,
             session: Mutex::new(None),
         })
+    }
+
+    /// This gateway, signing in as `device` where the server approves
+    /// devices.
+    #[must_use]
+    pub fn with_device(mut self, device: Device) -> Self {
+        self.device = Some(device);
+        self
     }
 
     /// Describes a call to `what` that started at `started` and failed: a
@@ -227,84 +245,6 @@ impl HttpGateway {
             .exceeded(what, started, error)
             .unwrap_or_else(|| answered(what, error))
     }
-
-    /// A sign-in step's [`Self::failure`]: unless a limit was passed, which
-    /// says nothing about the account, it adds a hint about registering the
-    /// identity, `key` naming what it is registered with.
-    fn sign_in_failure<E: std::fmt::Display>(
-        &self,
-        what: &str,
-        started: Instant,
-        error: &api::Error<E>,
-        key: &str,
-    ) -> GatewayError {
-        self.limits
-            .exceeded(what, started, error)
-            .unwrap_or_else(|| {
-                let username = &self.config.username;
-                GatewayError(format!(
-                    "{} (is {username:?} registered on this server{key}? \
-                     Register it in the Crisp app first)",
-                    answered(what, error).0
-                ))
-            })
-    }
-
-    /// A signed-in client, signing in when there is no session yet.
-    async fn signed_in(&self) -> Result<api::Client, GatewayError> {
-        let mut session = self.session.lock().await;
-        if let Some(client) = session.as_ref() {
-            return Ok(client.clone());
-        }
-        let span = info_span!("sign_in", username = %self.config.username);
-        let client = self.sign_in().instrument(span).await?;
-        *session = Some(client.clone());
-        Ok(client)
-    }
-
-    async fn sign_in(&self) -> Result<api::Client, GatewayError> {
-        let secret = self.signer.unlock().await.map_err(|e| GatewayError(e.0))?;
-        let started = Instant::now();
-        let challenge = self
-            .client
-            .challenge(&types::ChallengeRequest {
-                username: self.config.username.clone(),
-            })
-            .await
-            .map_err(|e| self.sign_in_failure("starting sign-in", started, &e, ""))?
-            .into_inner();
-        let nonce = hex::decode(&challenge.nonce)
-            .map_err(|e| GatewayError(format!("the server sent a malformed challenge: {e}")))?;
-        let message = login_message(&challenge.audience, &nonce)
-            .map_err(|e| GatewayError(format!("could not build the sign-in message: {e}")))?;
-        let signature = secret
-            .sign(&message)
-            .map_err(|e| GatewayError(format!("could not sign in: {e}")))?;
-        // The login step is timed on its own, so its `elapsed_ms` excludes
-        // the challenge round trip and the signing above.
-        let started = Instant::now();
-        let session = self
-            .client
-            .login(&types::LoginRequest {
-                nonce: challenge.nonce,
-                signature: hex::encode(signature),
-            })
-            .await
-            .map_err(|e| {
-                self.sign_in_failure("signing in", started, &e, " with the key in CRISP_KEY_FILE")
-            })?
-            .into_inner();
-        info!(expires_at = session.expires_at, "signed in");
-        Ok(self.client.clone().with_credential(
-            "sessionToken",
-            api::Credential::Bearer(SecretString::from(session.token)),
-        ))
-    }
-
-    async fn forget_session(&self) {
-        debug!("the session was refused; signing in again");
-        *self.session.lock().await = None;
-    }
 }
 
 #[async_trait]
@@ -315,19 +255,13 @@ impl Gateway for HttpGateway {
 
     async fn publish(&self, bundle: Vec<u8>) -> Result<Vec<u8>, GatewayError> {
         let body = bytes::Bytes::from(bundle);
-        // A refused session (expired, or signed out elsewhere) earns exactly
-        // one fresh sign-in; any other answer is final.
         let client = self.signed_in().await?;
-        let mut started = Instant::now();
-        let answer = match client.publish(&body).await {
-            Err(e) if e.status().map(|s| s.as_u16()) == Some(401) => {
-                self.forget_session().await;
-                let client = self.signed_in().await?;
-                started = Instant::now();
-                client.publish(&body).await
-            }
-            first => first,
-        };
+        let (started, answer) = self
+            .answer(client, |client| {
+                let body = body.clone();
+                async move { client.publish(&body).await }
+            })
+            .await?;
         let endorsed = answer
             .map_err(|e| self.failure("publishing", started, &e))?
             .into_inner()
@@ -337,8 +271,12 @@ impl Gateway for HttpGateway {
     }
 
     async fn download(&self, doc_id: &str) -> Result<Option<Vec<u8>>, GatewayError> {
-        let started = Instant::now();
-        match self.client.get_latest(doc_id.to_owned()).await {
+        let (started, answer) = self
+            .answer(self.reader().await, |client| async move {
+                client.get_latest(doc_id.to_owned()).await
+            })
+            .await?;
+        match answer {
             Ok(bytes) => Ok(Some(bytes.into_inner().to_vec())),
             Err(e) => download_status(doc_id, e.status().map(|s| s.as_u16()))
                 .unwrap_or_else(|| Err(self.failure("downloading", started, &e))),
@@ -347,11 +285,13 @@ impl Gateway for HttpGateway {
 
     async fn search(&self, query: SearchQuery) -> Result<Vec<SearchHit>, GatewayError> {
         let params = search_params(query);
-        let started = Instant::now();
-        let page = self
-            .client
-            .search(params)
-            .await
+        let (started, answer) = self
+            .answer(self.reader().await, |client| {
+                let params = params.clone();
+                async move { client.search(params).await }
+            })
+            .await?;
+        let page = answer
             .map_err(|e| self.failure("searching", started, &e))?
             .into_inner();
         Ok(page
@@ -368,6 +308,10 @@ impl Gateway for HttpGateway {
                 tags: r.tags,
             })
             .collect())
+    }
+
+    async fn sign_in_state(&self) -> SignInState {
+        self.probe().await
     }
 }
 

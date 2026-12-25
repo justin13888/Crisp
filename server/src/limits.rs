@@ -13,6 +13,8 @@
 //! | `POST /auth/login`                     | client IP        | 30 / min   |
 //! | `POST /bundles`                        | account `usr…`   | 60 / hour  |
 //! | `POST /ingredients/suggestions`        | account `usr…`   | 20 / hour  |
+//! | `POST /auth/devices/login` (new code)  | account `usr…`   | 10 / hour  |
+//! | `POST /auth/devices/{review,approve}`  | account `usr…`   | 20 / 10 min |
 //! | `GET /recipes`, `GET /search` (shared) | client IP        | 120 / min  |
 //!
 //! Every other operation is a single indexed lookup or a static answer and is
@@ -84,8 +86,14 @@ pub enum Operation {
     /// `POST /auth/challenge` again, keyed by client IP (bounds username
     /// rotation).
     ChallengePeer,
-    /// `POST /auth/login`, keyed by client IP.
+    /// `POST /auth/login`, keyed by client IP. Every other way to sign in
+    /// spends from it too.
     Login,
+    /// A new approval code from `POST /auth/devices/login`, keyed by account.
+    DeviceCode,
+    /// `POST /auth/devices/review` and `POST /auth/devices/approve`
+    /// together, keyed by account (bounds guessing a code).
+    DeviceApprove,
     /// `POST /bundles`, keyed by account.
     Publish,
     /// `POST /ingredients/suggestions`, keyed by account.
@@ -103,6 +111,8 @@ impl Operation {
             Self::Challenge => "challenge",
             Self::ChallengePeer => "challenge_peer",
             Self::Login => "login",
+            Self::DeviceCode => "device_code",
+            Self::DeviceApprove => "device_approve",
             Self::Publish => "publish",
             Self::Suggest => "suggest",
             Self::Query => "query",
@@ -193,6 +203,11 @@ pub struct RateLimits {
     pub challenge_peer: Budget,
     /// `POST /auth/login` (`CRISP_LIMIT_LOGIN`).
     pub login: Budget,
+    /// A new device approval code (`CRISP_LIMIT_DEVICE_CODE`).
+    pub device_code: Budget,
+    /// `POST /auth/devices/review` and `/approve`
+    /// (`CRISP_LIMIT_DEVICE_APPROVE`).
+    pub device_approve: Budget,
     /// `POST /bundles` (`CRISP_LIMIT_PUBLISH`).
     pub publish: Budget,
     /// `POST /ingredients/suggestions` (`CRISP_LIMIT_SUGGEST`).
@@ -208,6 +223,8 @@ impl Default for RateLimits {
             challenge: budget(10, 5 * 60),
             challenge_peer: budget(30, 60),
             login: budget(30, 60),
+            device_code: budget(10, 60 * 60),
+            device_approve: budget(20, 10 * 60),
             publish: budget(60, 60 * 60),
             suggest: budget(20, 60 * 60),
             query: budget(120, 60),
@@ -224,6 +241,8 @@ impl RateLimits {
             Operation::Challenge => self.challenge,
             Operation::ChallengePeer => self.challenge_peer,
             Operation::Login => self.login,
+            Operation::DeviceCode => self.device_code,
+            Operation::DeviceApprove => self.device_approve,
             Operation::Publish => self.publish,
             Operation::Suggest => self.suggest,
             Operation::Query => self.query,

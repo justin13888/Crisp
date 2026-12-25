@@ -85,6 +85,13 @@ describe("SessionActions", () => {
     expect(host.textContent).toContain("Signed in as ada");
   });
 
+  test("sends a lost agent device to Devices only where there are any", async () => {
+    signedIn(async () => {});
+    expect((await render()).textContent).not.toContain("Devices");
+    context.info = { oidc_sign_in: true } as ServerContextValue["info"];
+    expect((await render()).textContent).toContain("remove it under Devices");
+  });
+
   test("signs out on this device only", async () => {
     signedIn(async () => {});
     const host = await render();

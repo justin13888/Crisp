@@ -15,10 +15,11 @@ use crisp_server::error::code;
 use crisp_server::quota::{Quota, Usage};
 use crisp_server::state::App;
 use crisp_server::storage::{
-    BundleInsertError, FileReport, FileSuggestion, InsertError, Lift, LinkError, LinkedSession,
-    Moderation, NewCode, NewLogin, NewLogout, NewReport, NewSuggestion, NewSuspension, NewTakedown,
-    OidcStore, PurgeCounts, Resolve, ResolveSuggestion, SearchQuery, SignInCode, StartedLogin,
-    Storage, Suggestions, Suspend, TakeDown, Unpublish,
+    BundleInsertError, Device, DeviceRequest, DeviceSession, DeviceStore, FileReport,
+    FileSuggestion, InsertError, Lift, LinkError, LinkedSession, Moderation, NewCode, NewLogin,
+    NewLogout, NewReport, NewSuggestion, NewSuspension, NewTakedown, OidcStore, ProviderSession,
+    PurgeCounts, Resolve, ResolveSuggestion, SearchQuery, SignInCode, StartedLogin, Storage,
+    Suggestions, Suspend, TakeDown, Unpublish, Validity,
 };
 use kynos::http::StatusCode;
 use kynos::test::{Coverage, TestClient, TestResponse};
@@ -138,11 +139,47 @@ impl OidcStore for DownStorage {
     async fn valid_linked_session(
         &self,
         _: &str,
-        _: &str,
-    ) -> Result<Option<session::Model>, DbErr> {
+        _: Validity<'_>,
+    ) -> Result<Option<ProviderSession>, DbErr> {
         Err(down())
     }
     async fn record_logout(&self, _: NewLogout) -> Result<Option<u64>, DbErr> {
+        Err(down())
+    }
+}
+
+#[async_trait]
+impl DeviceStore for DownStorage {
+    async fn create_device_session(
+        &self,
+        _: session::ActiveModel,
+        _: &str,
+        _: Validity<'_>,
+    ) -> Result<DeviceSession, DbErr> {
+        Err(down())
+    }
+    async fn waiting_device(&self, _: &str, _: &str) -> Result<Option<DeviceRequest>, DbErr> {
+        Err(down())
+    }
+    async fn request_device(&self, _: DeviceRequest) -> Result<DeviceRequest, DbErr> {
+        Err(down())
+    }
+    async fn device_request(&self, _: &str, _: &str) -> Result<Option<DeviceRequest>, DbErr> {
+        Err(down())
+    }
+    async fn approve_device(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: i64,
+    ) -> Result<Option<Device>, DbErr> {
+        Err(down())
+    }
+    async fn devices(&self, _: &str) -> Result<Vec<Device>, DbErr> {
+        Err(down())
+    }
+    async fn remove_device(&self, _: &str, _: &str) -> Result<Option<u64>, DbErr> {
         Err(down())
     }
 }

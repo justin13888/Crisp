@@ -4,7 +4,9 @@
 //! challenges, and every bundle it published, in one transaction. It needs a
 //! recent sign-in, so a stolen long-lived token cannot erase an account: the
 //! session must be at most [`REAUTH_WINDOW_SECS`] old, which the client
-//! satisfies by signing in again with its key file. The username is free
+//! satisfies by signing in again with its key file. An agent device renews its
+//! session by itself, which proves nothing about its owner, so its session is
+//! never recent enough. The username is free
 //! again as soon as the deletion commits.
 
 use kynos::prelude::*;
@@ -37,7 +39,8 @@ pub const fn signed_in_recently(issued_at: i64, now: i64) -> bool {
 /// stay.
 ///
 /// Refused 403 `reauthentication_required` when the session is older than
-/// [`REAUTH_WINDOW_SECS`]: sign in again and retry with the new session.
+/// [`REAUTH_WINDOW_SECS`]: sign in again and retry with the new session. An
+/// agent device's session is refused so at any age.
 #[kynos::delete("/account")]
 #[tracing::instrument(level = "info", skip_all, fields(usr_id))]
 pub async fn delete_account(
@@ -48,9 +51,13 @@ pub async fn delete_account(
     let usr_id = caller.account.usr_id;
     tracing::Span::current().record("usr_id", usr_id.as_str());
     let now = now_epoch();
-    if !signed_in_recently(caller.issued_at, now) {
+    if caller.device.is_some() || !signed_in_recently(caller.issued_at, now) {
         let age = now.saturating_sub(caller.issued_at);
-        tracing::info!(age, "account deletion refused: session too old");
+        tracing::info!(
+            age,
+            device = caller.device.as_deref(),
+            "account deletion refused: session too old"
+        );
         return Err(ReauthenticationRequired::new(REAUTH_WINDOW_SECS).into());
     }
     match storage.delete_account(&usr_id).await? {

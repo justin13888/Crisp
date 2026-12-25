@@ -287,8 +287,14 @@ What to expect:
 - **Changing the issuer locks existing accounts out**: each stays linked to
   the user it had at the old one, and sessions from the old one end. Remove
   the accounts' rows in `oidc_identities` to let them link again.
-- **`crisp-mcp` cannot sign in** to a server with a provider yet: it signs in
-  with the key alone.
+- **`crisp-mcp` is approved once per machine.** Its first sign-in shows a code
+  that the user approves in the web app under Settings
+  ([how](mcp.md#servers-that-sign-in-through-a-provider)). A back-channel
+  logout leaves approved machines signed in. One stops when its owner removes
+  it, when the account is suspended, or when its owner has not signed in
+  through the provider for 30 days (`CRISP_DEVICE_APPROVAL_TTL_SECS`). To stop
+  the agents of a user you removed from the provider sooner, suspend the
+  account.
 
 ## First deployment
 

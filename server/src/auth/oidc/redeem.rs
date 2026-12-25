@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::options;
-use crate::auth::handshake::{answered_challenge, verified_account};
+use crate::auth::handshake::{key_login, verified_account};
 use crate::auth::{LoginError, LoginRequest, LoginResponse, RegisterError, RegisterResponse};
 use crate::db::session;
 use crate::error::{Conflict, Forbidden, OidcRequired};
@@ -164,7 +164,7 @@ pub async fn oidc_login(
         nonce: request.nonce,
         signature: request.signature,
     };
-    let account = answered_challenge(&storage, &platform, &cpu, &answer).await?;
+    let account = key_login(&storage, &platform, &cpu, &answer).await?;
 
     let token = random_token();
     let now = now_epoch();

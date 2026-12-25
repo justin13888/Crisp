@@ -16,6 +16,8 @@ use crate::config::ReadAccess;
 use crate::db::account;
 use crate::error::{DbFailure, Internal, ServiceUnavailable};
 use crate::state::App;
+use crate::storage::ProviderSession;
+use crate::util::now_epoch;
 
 /// An authenticated caller: the account a valid session token resolves to.
 #[derive(Debug, Clone)]
@@ -27,6 +29,9 @@ pub struct AuthAccount {
     /// When that token's session was issued (epoch seconds): how recently
     /// the caller signed in.
     pub issued_at: i64,
+    /// The approved device the session was issued to, by the fingerprint of
+    /// its key; `None` for a session its owner opened.
+    pub device: Option<String>,
 }
 
 /// What the session guard fails with: kynos's own 401 or 403 for a token it
@@ -125,10 +130,11 @@ impl Scopes for AdminOnly {
 /// administrator. Any other session is refused 403.
 pub type AdminSession = Scoped<SessionToken, AdminOnly>;
 
-/// Whether `caller` may hold `scopes` under `admins`.
+/// Whether `caller` may hold `scopes` under `admins`. A device never holds
+/// one: its owner approved an agent that writes recipes, not an administrator.
 fn authorized(caller: &AuthAccount, scopes: &[Grant], admins: &impl Fn(&str) -> bool) -> bool {
     scopes.iter().all(|scope| match scope {
-        Grant::Admin => admins(&caller.account.usr_id),
+        Grant::Admin => caller.device.is_none() && admins(&caller.account.usr_id),
     })
 }
 
@@ -140,7 +146,8 @@ impl SessionAuthenticator {
     /// The account `presented` authenticates as.
     ///
     /// With an OpenID Connect provider configured, only a session signed in
-    /// through it counts, so turning the provider on ends every earlier one.
+    /// through it, or by a device whose approval is valid, counts, so turning
+    /// the provider on ends every earlier one.
     /// The provider itself is never asked: its outage leaves sessions alone.
     async fn account(
         presented: Presented<BearerToken>,
@@ -154,12 +161,20 @@ impl SessionAuthenticator {
         };
         let found = match &context.settings.oidc {
             Some(oidc) => {
-                let issuer = oidc.issuer.as_str();
-                context.storage.valid_linked_session(&token, issuer).await
+                let validity = oidc.device_validity(now_epoch());
+                context.storage.valid_linked_session(&token, validity).await
             }
-            None => context.storage.valid_session(&token).await,
+            None => {
+                let found = context.storage.valid_session(&token).await;
+                found.map(|session| {
+                    session.map(|session| ProviderSession {
+                        session,
+                        device: None,
+                    })
+                })
+            }
         };
-        let session = match found {
+        let ProviderSession { session, device } = match found {
             Ok(Some(session)) => session,
             Ok(None) => {
                 tracing::debug!("bearer token unknown or expired");
@@ -174,6 +189,7 @@ impl SessionAuthenticator {
                     account,
                     token,
                     issued_at: session.created_at,
+                    device,
                 })
             }
             Ok(None) => {
@@ -261,6 +277,7 @@ mod tests {
             },
             token: "t".to_owned(),
             issued_at: 0,
+            device: None,
         }
     }
 
@@ -271,5 +288,11 @@ mod tests {
         assert!(!authorized(&caller("usr1user"), &[Grant::Admin], &admins));
         assert!(authorized(&caller("usr1user"), &[], &admins));
         assert_eq!(Grant::Admin.name(), "admin");
+        let agent = AuthAccount {
+            device: Some("ab".to_owned()),
+            ..caller("usr1admin")
+        };
+        assert!(!authorized(&agent, &[Grant::Admin], &admins));
+        assert!(authorized(&agent, &[], &admins));
     }
 }

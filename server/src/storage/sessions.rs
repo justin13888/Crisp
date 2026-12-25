@@ -2,13 +2,14 @@
 //! Every row is keyed by [`session_digest`], never by the token itself.
 
 use sea_orm::ActiveValue::Set;
-use sea_orm::sea_query::{Expr, Query};
+use sea_orm::sea_query::{Expr, ExprTrait, Query, Value};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    Select,
+    QuerySelect, Select,
 };
 use sha2::{Digest, Sha256};
 
+use super::{ProviderSession, Validity};
 use crate::db::{session, suspension};
 use crate::util::now_epoch;
 
@@ -62,18 +63,42 @@ fn find_valid(token: &str) -> Select<session::Entity> {
 }
 
 /// [`valid`], for a session issued through the OpenID Connect provider
-/// `issuer` only: one from before the server required it, or from another
-/// provider, no longer authenticates.
+/// `validity` names, or to a device whose approval still counts: one from
+/// before the server required either, or from another provider, no longer
+/// authenticates.
 pub(super) async fn valid_from(
     conn: &impl ConnectionTrait,
     token: &str,
-    issuer: &str,
-) -> Result<Option<session::Model>, DbErr> {
-    let linked = Expr::cust_with_values(
+    validity: Validity<'_>,
+) -> Result<Option<ProviderSession>, DbErr> {
+    let through_provider = Expr::cust_with_values(
         "EXISTS (SELECT 1 FROM oidc_sessions o WHERE o.token = sessions.token AND o.issuer = $1)",
-        [issuer],
+        [validity.issuer],
     );
-    find_valid(token).filter(linked).one(conn).await
+    let values: [Value; 2] = [validity.issuer.into(), validity.signed_in_after.into()];
+    let through_device = Expr::cust_with_values(
+        "EXISTS (SELECT 1 FROM device_sessions d JOIN oidc_identities i ON i.usr_id = d.usr_id \
+         WHERE d.token = sessions.token AND i.issuer = $1 AND i.signed_in_at > $2)",
+        values,
+    );
+    let device = "(SELECT d.device_id FROM device_sessions d WHERE d.token = sessions.token)";
+    let row: Option<(String, String, i64, i64, Option<String>)> = find_valid(token)
+        .filter(through_provider.or(through_device))
+        .expr_as(Expr::cust(device), "device_id")
+        .into_tuple()
+        .one(conn)
+        .await?;
+    Ok(row.map(
+        |(token, usr_id, created_at, expires_at, device)| ProviderSession {
+            session: session::Model {
+                token,
+                usr_id,
+                created_at,
+                expires_at,
+            },
+            device,
+        },
+    ))
 }
 
 /// Deletes the session for the presented `token`.

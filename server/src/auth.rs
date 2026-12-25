@@ -28,6 +28,7 @@ use crate::util::{now_epoch, random_token};
 
 mod bearer;
 pub mod deletion;
+pub mod devices;
 mod handshake;
 pub mod oidc;
 pub mod sessions;
@@ -36,7 +37,7 @@ pub use bearer::{
     AdminOnly, AdminSession, AuthAccount, Grant, ReadToken, Reader, SessionAuthenticator,
     SessionError, SessionToken,
 };
-use handshake::{NewAccount, answered_challenge, verified_account};
+use handshake::{NewAccount, key_login, verified_account};
 pub use handshake::{account_keyset, verify_login_signature};
 
 /// Why the key-only routes refuse on a server with a provider.
@@ -280,7 +281,8 @@ pub async fn challenge(
 /// `account_suspended`.
 ///
 /// A server that signs in through an OpenID Connect provider refuses it 403
-/// `oidc_required`; see [`oidc::redeem::oidc_login`].
+/// `oidc_required`; see [`oidc::redeem::oidc_login`] and, for an agent,
+/// [`devices::login::device_login`].
 ///
 /// Throttled per client address (see [`crate::limits`]).
 #[kynos::post("/auth/login")]
@@ -302,7 +304,7 @@ pub async fn login(
         tracing::info!("login refused: this server signs in through its OIDC provider");
         return Err(OidcRequired::new(NEEDS_PROVIDER).into());
     }
-    let account = answered_challenge(&storage, &platform, &cpu, &request).await?;
+    let account = key_login(&storage, &platform, &cpu, &request).await?;
 
     let token = random_token();
     let now = now_epoch();

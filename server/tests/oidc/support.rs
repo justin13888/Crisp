@@ -3,6 +3,7 @@
 
 #![allow(dead_code)] // Each test binary uses a different subset.
 
+pub mod device;
 pub mod provider;
 
 use std::collections::HashMap;
@@ -32,6 +33,8 @@ pub fn oidc_config() -> Config {
         client_secret: ClientSecret::new(CLIENT_SECRET.to_owned()),
         redirect_url: RedirectUrl::new(REDIRECT_URL.to_owned()).unwrap(),
         session_ttl_secs: 86_400,
+        device_session_ttl_secs: 3_600,
+        device_approval_ttl_secs: 2_592_000,
     });
     config
 }

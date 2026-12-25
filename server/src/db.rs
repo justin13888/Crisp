@@ -14,12 +14,13 @@
 //! a takedown writes in `db/revocations.rs`. The migration adding the
 //! `recipes_index` ingredient facet lives in `db/ingredients.rs`, and the
 //! `ingredient_suggestions` triage queue in `db/suggestions.rs`, the
-//! shared `rate_limits` counters in `db/rate_limits.rs`, and the OpenID
-//! Connect sign-in tables in `db/oidc.rs`.
+//! shared `rate_limits` counters in `db/rate_limits.rs`, the OpenID Connect
+//! sign-in tables in `db/oidc.rs`, and the agent devices in `db/devices.rs`.
 //!
 //! [`migrate`] applies the migrations under an advisory lock, so replicas
 //! starting together never race on the schema (`db/migrate.rs`).
 
+mod devices;
 mod ingredients;
 mod migrate;
 mod moderation;
@@ -252,6 +253,7 @@ mod migration {
                 Box::new(super::suggestions::IngredientSuggestions),
                 Box::new(super::rate_limits::RateLimits),
                 Box::new(super::oidc::Oidc),
+                Box::new(super::devices::Devices),
             ]
         }
     }

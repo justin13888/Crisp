@@ -21,6 +21,7 @@ export type {
   ComplianceReport,
   Constraints,
   CrispFailure,
+  DeviceView,
   EquipmentView,
   FiledSuggestion,
   ImageBlob,
@@ -57,6 +58,7 @@ export type {
   UnitInfo,
   Units,
   ViewOptions,
+  WaitingDeviceView,
 } from "../generated/crisp";
 export type { Bundle, CrispServer, Signer } from "../generated/crisp";
 

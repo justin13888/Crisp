@@ -1003,6 +1003,24 @@ export interface RecipeView {
 }
 
 /**
+ * An agent device waiting for approval.
+ */
+export interface WaitingDeviceView {
+    /**
+     * The fingerprint of its key, in hex.
+     */
+    id: string;
+    /**
+     * What it calls itself.
+     */
+    name: string;
+    /**
+     * When its code stops working (epoch seconds).
+     */
+    expires_at: number;
+}
+
+/**
  * An amount, possibly a range, possibly non-numeric (`crisp-v1.cddl`:
  * `quantity`).
  *
@@ -1031,6 +1049,28 @@ export interface Quantity {
      * A non-numeric amount, e.g. "to taste".
      */
     text?: LocalizedText;
+}
+
+/**
+ * An approved agent device.
+ */
+export interface DeviceView {
+    /**
+     * The fingerprint of its key, in hex: what names it to the server.
+     */
+    id: string;
+    /**
+     * What it called itself when it was approved.
+     */
+    name: string;
+    /**
+     * When it was approved (epoch seconds).
+     */
+    approved_at: number;
+    /**
+     * When it last signed in (epoch seconds), or `null` before it has.
+     */
+    last_used_at: number | null;
 }
 
 /**
@@ -2153,6 +2193,11 @@ export class CrispServer {
     free(): void;
     [Symbol.dispose](): void;
     /**
+     * Approves the device `reviewDevice` showed for `code`, named by its
+     * `id`. Rejects with status 404 when the code no longer stands for it.
+     */
+    approveDevice(code: string, id: string): Promise<DeviceView>;
+    /**
      * Lists published recipes, newest first.
      */
     browse(limit: number, offset: number): Promise<RemotePage>;
@@ -2167,6 +2212,11 @@ export class CrispServer {
      * key file clears it.
      */
     deleteAccount(): Promise<void>;
+    /**
+     * The agent devices the account approved, newest first. Rejects with
+     * code `bad-request` (400) on a server without a provider.
+     */
+    devices(): Promise<DeviceView[]>;
     /**
      * Downloads a published file — the latest revision, or exactly
      * `revision`. Resolves to `null` if there is none.
@@ -2222,6 +2272,16 @@ export class CrispServer {
      * the account's `usr…` id.
      */
     register(signed_profile: Uint8Array | number[]): Promise<string>;
+    /**
+     * Removes an approved device, which signs it out at once.
+     */
+    removeDevice(id: string): Promise<void>;
+    /**
+     * The device that `code`, as a person typed it, belongs to, to show
+     * before approving it. Rejects with status 404 when no device of this
+     * account waits with that code.
+     */
+    reviewDevice(code: string): Promise<WaitingDeviceView>;
     /**
      * Reads the endorsements the server revoked (spec §8.8). Hold them only
      * as `acceptRevocations` decides.
@@ -2543,9 +2603,11 @@ export interface InitOutput {
     readonly bundle_verifyWithRevocations: (a: number, b: any, c: any, d: number) => [number, number, number];
     readonly bundle_view: (a: number, b: number, c: any) => [number, number, number];
     readonly coreInfo: () => [number, number, number];
+    readonly crispserver_approveDevice: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly crispserver_browse: (a: number, b: number, c: number) => any;
     readonly crispserver_challenge: (a: number, b: number, c: number) => any;
     readonly crispserver_deleteAccount: (a: number) => any;
+    readonly crispserver_devices: (a: number) => any;
     readonly crispserver_download: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly crispserver_info: (a: number) => any;
     readonly crispserver_login: (a: number, b: number, c: number, d: number, e: number) => any;
@@ -2557,6 +2619,8 @@ export interface InitOutput {
     readonly crispserver_oidcStart: (a: number, b: number, c: number) => any;
     readonly crispserver_publish: (a: number, b: number, c: number) => any;
     readonly crispserver_register: (a: number, b: number, c: number) => any;
+    readonly crispserver_removeDevice: (a: number, b: number, c: number) => any;
+    readonly crispserver_reviewDevice: (a: number, b: number, c: number) => any;
     readonly crispserver_revocations: (a: number) => any;
     readonly crispserver_search: (a: number, b: any) => any;
     readonly crispserver_setToken: (a: number, b: number, c: number) => void;

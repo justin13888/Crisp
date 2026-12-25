@@ -9,7 +9,9 @@ const log = createLogger("settings.session");
 
 /**
  * The signed-in session's controls: sign out on this device, or sign out
- * everywhere, which ends every session of the account on the server.
+ * everywhere, which ends every session of the account on the server. Where
+ * agent devices are approved, that keeps the approvals, so the cook is sent to
+ * the devices card for a lost one.
  */
 export function SessionActions({ username }: { username: string }) {
   const { t } = useTranslation("settings");
@@ -51,7 +53,11 @@ export function SessionActions({ username }: { username: string }) {
         </button>
       </div>
       <div className="spread server__row">
-        <p className="muted">{t("server.signOutEverywhereHint")}</p>
+        <p className="muted">
+          {t("server.signOutEverywhereHint")}
+          {server.info?.oidc_sign_in &&
+            ` ${t("server.signOutEverywhereDevicesHint")}`}
+        </p>
         <button
           type="button"
           className="secondary"

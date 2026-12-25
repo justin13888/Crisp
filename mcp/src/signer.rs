@@ -120,7 +120,7 @@ impl Signer {
 ///
 /// The mode is read from the opened handle, so the file checked is the file
 /// read, and a symlink is judged by its target.
-fn open_private(variable: &str, path: &Path) -> Result<File, SignerError> {
+pub(crate) fn open_private(variable: &str, path: &Path) -> Result<File, SignerError> {
     let file = File::open(path).map_err(|e| unreadable(variable, path, &e))?;
     #[cfg(unix)]
     refuse_loose_mode(variable, path, &file)?;
@@ -128,7 +128,7 @@ fn open_private(variable: &str, path: &Path) -> Result<File, SignerError> {
 }
 
 /// The error for a secret file that could not be opened or read.
-fn unreadable(variable: &str, path: &Path, error: &std::io::Error) -> SignerError {
+pub(crate) fn unreadable(variable: &str, path: &Path, error: &std::io::Error) -> SignerError {
     SignerError(format!(
         "could not read {variable} {}: {error}",
         path.display()

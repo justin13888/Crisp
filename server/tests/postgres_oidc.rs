@@ -10,7 +10,7 @@ use common::now;
 use crisp_server::db::{account, session};
 use crisp_server::storage::{
     InsertError, LinkError, LinkedSession, LinkedSubject, LogoutScope, NewCode, NewLogin,
-    NewLogout, OidcStore, PgStorage, Storage,
+    NewLogout, OidcStore, PgStorage, Storage, Validity,
 };
 use crisp_server::util::random_token;
 use pg::{connect, fresh_identity};
@@ -91,7 +91,8 @@ impl Fixture {
     }
 
     async fn is_live(&self, token: &str) -> bool {
-        let found = self.storage.valid_linked_session(token, &self.issuer).await;
+        let found = self.storage.valid_linked_session(token, from(&self.issuer));
+        let found = found.await;
         found.unwrap().is_some()
     }
 
@@ -120,6 +121,14 @@ impl Fixture {
         let statement = Statement::from_string(DbBackend::Postgres, sql);
         let row = self.db.query_one_raw(statement).await.unwrap().unwrap();
         row.try_get("", "n").unwrap()
+    }
+}
+
+/// Sessions of `issuer`, with no device approval counting.
+fn from(issuer: &str) -> Validity<'_> {
+    Validity {
+        issuer,
+        signed_in_after: i64::MAX,
     }
 }
 
@@ -272,7 +281,7 @@ async fn only_sessions_from_the_issuer_authenticate() {
     let usr_id = fixture.account(&ada).await;
     let token = fixture.sign_in(&usr_id, &ada).await;
     let storage = &fixture.storage;
-    let elsewhere = storage.valid_linked_session(&token, "https://other.example");
+    let elsewhere = storage.valid_linked_session(&token, from("https://other.example"));
     assert!(elsewhere.await.unwrap().is_none());
 
     let key_only = random_token();

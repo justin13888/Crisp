@@ -2,7 +2,8 @@
 //! an account's key.
 //!
 //! A suspended account's sessions and login challenges are deleted at
-//! suspension, it cannot sign in (403 `account_suspended`), and its key
+//! suspension, its agent devices' included, it cannot sign in (403
+//! `account_suspended`), not from an approved device either, and its key
 //! cannot register again. The suspension is keyed by the `usr…` id, not tied
 //! to the account row, so it outlives the account's deletion.
 

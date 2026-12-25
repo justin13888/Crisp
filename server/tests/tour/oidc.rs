@@ -40,6 +40,7 @@ pub async fn oidc_responses(coverage: &Coverage) {
     failures(coverage).await;
     outages(coverage).await;
     reads(coverage).await;
+    super::devices::device_responses(coverage).await;
 }
 
 /// Every success, and every refusal of a well-formed request.
