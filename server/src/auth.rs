@@ -10,11 +10,6 @@
 //! signature against the stored public key set. Possessing the account
 //! therefore means possessing the identity's secret key.
 
-use crisp_core::identity::derive_user_id;
-use crisp_core::model::meta::PublicKeySet;
-use crisp_core::model::profile::AccountProfile;
-use crisp_core::profile::verify_profile;
-use crisp_core::sign::{login_message, verify_composite};
 use kynos::extract::body::binary::Binary;
 use kynos::http::forwarded::Forwarded;
 use kynos::http::media::OctetStream;
@@ -23,8 +18,8 @@ use kynos::security::Authenticates;
 use sea_orm::ActiveValue::Set;
 use serde::{Deserialize, Serialize};
 
-use crate::db::{self, account, session};
-use crate::error::{AccountSuspended, BadRequest, Conflict, NotFound, Unauthorized};
+use crate::db::{self, session};
+use crate::error::{Conflict, NotFound, OidcRequired};
 use crate::limits::{Operation, Throttle, client_key};
 use crate::operation_error;
 use crate::state::{App, CpuPool, Platform, Settings, Store};
@@ -33,37 +28,30 @@ use crate::util::{now_epoch, random_token};
 
 mod bearer;
 pub mod deletion;
+mod handshake;
+pub mod oidc;
 pub mod sessions;
 
 pub use bearer::{
-    AdminOnly, AdminSession, AuthAccount, Grant, SessionAuthenticator, SessionError, SessionToken,
+    AdminOnly, AdminSession, AuthAccount, Grant, ReadToken, Reader, SessionAuthenticator,
+    SessionError, SessionToken,
 };
+use handshake::{NewAccount, answered_challenge, verified_account};
+pub use handshake::{account_keyset, verify_login_signature};
 
-/// Decodes a hex string into bytes, mapping failure to a 400.
-fn from_hex(label: &str, value: &str) -> Result<Vec<u8>, BadRequest> {
-    hex::decode(value.trim()).map_err(|_| BadRequest::new(format!("{label} is not valid hex")))
-}
-
-/// Verifies a client's answer to a login challenge: a composite signature
-/// over `crisp_core::sign::login_message(audience, nonce)`, where `audience`
-/// is this server's platform `usr…` id (spec §8.7).
-///
-/// # Errors
-///
-/// Returns an error if the nonce is not hex or the signature does not verify
-/// under `keyset`.
-pub fn verify_login_signature(
-    keyset: &PublicKeySet,
-    audience: &str,
-    nonce: &str,
-    signature: &[u8],
-) -> crisp_core::Result<()> {
-    let nonce = hex::decode(nonce)
-        .map_err(|_| crisp_core::CrispError::input("the challenge nonce is not hex"))?;
-    verify_composite(keyset, &login_message(audience, &nonce)?, signature)
-}
+/// Why the key-only routes refuse on a server with a provider.
+const NEEDS_PROVIDER: &str =
+    "this server signs in through its OpenID Connect provider; start at /auth/oidc/start";
 
 impl Authenticates<SessionToken> for App {
+    type Authenticator = SessionAuthenticator;
+
+    fn authenticator(&self) -> &Self::Authenticator {
+        &self.sessions
+    }
+}
+
+impl Authenticates<ReadToken> for App {
     type Authenticator = SessionAuthenticator;
 
     fn authenticator(&self) -> &Self::Authenticator {
@@ -143,7 +131,7 @@ pub struct AccountPath {
 
 operation_error! {
     /// What `POST /auth/register` can fail with.
-    pub enum RegisterError { BadRequest, AccountSuspended, Conflict, TooManyRequests } throttled
+    pub enum RegisterError { BadRequest, AccountSuspended, OidcRequired, Conflict, TooManyRequests } throttled
 }
 
 operation_error! {
@@ -158,16 +146,7 @@ operation_error! {
 
 operation_error! {
     /// What `POST /auth/login` can fail with.
-    pub enum LoginError { BadRequest, Unauthorized, AccountSuspended, TooManyRequests } throttled
-}
-
-/// Rebuilds a [`PublicKeySet`] from a stored account row.
-#[must_use]
-pub fn account_keyset(account: &account::Model) -> PublicKeySet {
-    PublicKeySet {
-        ed25519: account.ed25519_pk.clone(),
-        ml_dsa_65: account.ml_dsa_65_pk.clone(),
-    }
+    pub enum LoginError { BadRequest, Unauthorized, AccountSuspended, OidcRequired, TooManyRequests } throttled
 }
 
 // ---------------------------------------------------------------------------
@@ -184,12 +163,16 @@ pub fn account_keyset(account: &account::Model) -> PublicKeySet {
 /// `account_suspended` before either check, even after its account is
 /// deleted.
 ///
+/// A server that signs in through an OpenID Connect provider refuses it 403
+/// `oidc_required`; see [`oidc::redeem::oidc_register`].
+///
 /// Throttled per client address (see [`crate::limits`]).
 #[kynos::post("/auth/register")]
 #[kynos::public]
 #[tracing::instrument(level = "info", skip_all)]
 pub async fn register(
     Inject(storage): Inject<Store>,
+    Inject(settings): Inject<Settings>,
     Inject(throttle): Inject<Throttle>,
     Inject(cpu): Inject<CpuPool>,
     origin: Forwarded,
@@ -198,50 +181,16 @@ pub async fn register(
     throttle
         .check(Operation::Register, &client_key(&origin))
         .await?;
-    let signed_profile = from_hex("profile", &request.profile)?;
-    let (signed_profile, verified) = cpu
-        .run("register", move || {
-            let verified = verify_profile(&signed_profile);
-            (signed_profile, verified)
-        })
-        .await?;
-    let AccountProfile {
-        keyset,
+    if settings.oidc.is_some() {
+        tracing::info!("register refused: this server signs in through its OIDC provider");
+        return Err(OidcRequired::new(NEEDS_PROVIDER).into());
+    }
+    let NewAccount {
+        usr_id,
         username,
-        display_name,
-        ..
-    } = verified.map_err(|e| {
-        tracing::info!(error = %e, "register rejected: invalid profile");
-        BadRequest::new(format!("invalid account profile: {e}"))
-    })?;
-    let usr_id = derive_user_id(&keyset).map_err(BadRequest::from)?.0;
-
-    if storage.suspension(&usr_id).await?.is_some() {
-        tracing::info!(%usr_id, "register rejected: key is suspended");
-        return Err(AccountSuspended::new().into());
-    }
-    // The key is checked first: a duplicate key means the caller re-derived an
-    // identity that already exists (a returning user), which the client uses
-    // to fall through to sign-in — so it must win over a username clash.
-    if storage.account_by_usr_id(&usr_id).await?.is_some() {
-        tracing::info!(%usr_id, "register rejected: key already registered");
-        return Err(Conflict::new("this key is already registered").into());
-    }
-    if storage.account_by_username(&username).await?.is_some() {
-        tracing::info!(%username, "register rejected: username taken");
-        return Err(Conflict::new("username is already taken").into());
-    }
-
-    let model = account::ActiveModel {
-        usr_id: Set(usr_id.clone()),
-        username: Set(username.clone()),
-        display_name: Set(display_name),
-        ed25519_pk: Set(keyset.ed25519),
-        ml_dsa_65_pk: Set(keyset.ml_dsa_65),
-        signed_profile: Set(signed_profile),
-        created_at: Set(now_epoch()),
-    };
-    match storage.create_account(model).await {
+        row,
+    } = verified_account(&storage, &cpu, &request.profile).await?;
+    match storage.create_account(row).await {
         Ok(()) => {}
         // A concurrent registration won the race between the checks above
         // and this insert; the unique constraint is the real arbiter.
@@ -260,10 +209,12 @@ pub async fn register(
 /// The bytes are a `signed-profile` (canonical CBOR); any client can
 /// re-verify them with `crisp-core`'s `verify_profile`, so the display name
 /// stays self-asserted even when read back from the server.
+///
+/// Public unless `CRISP_READ_ACCESS=accounts`, which asks for a session.
 #[kynos::get("/accounts/{usr_id}")]
-#[kynos::public]
-#[tracing::instrument(level = "debug", skip(storage))]
+#[tracing::instrument(level = "debug", skip(_reader, storage))]
 pub async fn account_profile(
+    _reader: Reader,
     Inject(storage): Inject<Store>,
     Path(path): Path<AccountPath>,
 ) -> Result<Binary<OctetStream>, AccountError> {
@@ -328,6 +279,9 @@ pub async fn challenge(
 /// suspended account that answers correctly is refused 403
 /// `account_suspended`.
 ///
+/// A server that signs in through an OpenID Connect provider refuses it 403
+/// `oidc_required`; see [`oidc::redeem::oidc_login`].
+///
 /// Throttled per client address (see [`crate::limits`]).
 #[kynos::post("/auth/login")]
 #[kynos::public]
@@ -344,40 +298,11 @@ pub async fn login(
     throttle
         .check(Operation::Login, &client_key(&origin))
         .await?;
-    let refused = || Unauthorized::new("the challenge is unknown, expired, or was not answered");
-
-    let Some(challenge) = storage.take_challenge(&request.nonce).await? else {
-        tracing::info!("login rejected: unknown or already-used nonce");
-        return Err(refused().into());
-    };
-    if challenge.expires_at <= now_epoch() {
-        tracing::info!(usr_id = %challenge.usr_id, "login rejected: challenge expired");
-        return Err(refused().into());
+    if settings.oidc.is_some() {
+        tracing::info!("login refused: this server signs in through its OIDC provider");
+        return Err(OidcRequired::new(NEEDS_PROVIDER).into());
     }
-    let Some(account) = storage.account_by_usr_id(&challenge.usr_id).await? else {
-        tracing::warn!(usr_id = %challenge.usr_id, "login rejected: challenge for missing account");
-        return Err(refused().into());
-    };
-
-    let signature = from_hex("signature", &request.signature)?;
-    let audience = platform.user_id().to_owned();
-    let keyset = account_keyset(&account);
-    let nonce = request.nonce;
-    let verified = cpu
-        .run("login", move || {
-            verify_login_signature(&keyset, &audience, &nonce, &signature).is_ok()
-        })
-        .await?;
-    if !verified {
-        tracing::info!(usr_id = %account.usr_id, "login rejected: bad signature");
-        return Err(refused().into());
-    }
-    // Only after the signature verifies, so a suspension is disclosed to the
-    // key's holder alone.
-    if storage.suspension(&account.usr_id).await?.is_some() {
-        tracing::info!(usr_id = %account.usr_id, "login rejected: account suspended");
-        return Err(AccountSuspended::new().into());
-    }
+    let account = answered_challenge(&storage, &platform, &cpu, &request).await?;
 
     let token = random_token();
     let now = now_epoch();
@@ -396,27 +321,4 @@ pub async fn login(
         token,
         expires_at,
     }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn login_signature_round_trips_and_is_bound_to_its_audience() {
-        let key = crisp_core::sign::SecretKeySet::from_seed(&[9u8; 32]);
-        let message = login_message("usr1server", &[0xab, 0xcd]).unwrap();
-        let signature = key.sign(&message).unwrap();
-        let keyset = key.public_keyset();
-        assert!(verify_login_signature(&keyset, "usr1server", "abcd", &signature).is_ok());
-        assert!(verify_login_signature(&keyset, "usr1other", "abcd", &signature).is_err());
-        assert!(verify_login_signature(&keyset, "usr1server", "abce", &signature).is_err());
-        assert!(verify_login_signature(&keyset, "usr1server", "zz", &signature).is_err());
-    }
-
-    #[test]
-    fn from_hex_rejects_garbage() {
-        assert!(from_hex("x", "zz").is_err());
-        assert_eq!(from_hex("x", " 0a ").unwrap(), vec![10]);
-    }
 }

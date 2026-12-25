@@ -25,10 +25,45 @@ fn emitted() -> String {
         .expect("the router describes itself as OpenAPI 3.2");
     let json = document.to_json().expect("the document serializes");
     // Re-pretty-print through serde_json so formatting is stable and diffable.
-    let value: serde_json::Value = serde_json::from_str(&json).expect("emitted JSON parses");
+    let mut value: serde_json::Value = serde_json::from_str(&json).expect("emitted JSON parses");
+    credentials_before_anonymity(&mut value);
     let mut pretty = serde_json::to_string_pretty(&value).expect("pretty JSON");
     pretty.push('\n');
     pretty
+}
+
+/// Moves the empty requirement of every `security` list to its end.
+///
+/// The list is unordered in OpenAPI, and kynos writes `{}` first. The clients
+/// generated from this document take the first alternative they can satisfy,
+/// and `{}` always is one, so in that order they would never send the session
+/// token to a route that only sometimes needs it.
+fn credentials_before_anonymity(document: &mut serde_json::Value) {
+    let paths = document["paths"].as_object_mut().expect("paths");
+    let operations = paths.values_mut().filter_map(|path| path.as_object_mut());
+    for operation in operations.flat_map(|path| path.values_mut()) {
+        if let Some(security) = operation.get_mut("security").and_then(|s| s.as_array_mut()) {
+            security
+                .sort_by_key(|requirement| requirement.as_object().is_some_and(|r| r.is_empty()));
+        }
+    }
+}
+
+#[test]
+fn read_routes_take_a_token_first_and_anonymity_second() {
+    let document: serde_json::Value = serde_json::from_str(&emitted()).unwrap();
+    let either = serde_json::json!([{ "sessionToken": [] }, {}]);
+    for path in [
+        "/recipes",
+        "/search",
+        "/bundles/{doc_id}",
+        "/bundles/{doc_id}/{revision}",
+        "/accounts/{usr_id}",
+    ] {
+        let read = &document["paths"][format!("/api/v1{path}")]["get"];
+        assert_eq!(read["security"], either, "{path}");
+        assert!(read["responses"]["401"].is_object(), "{path}");
+    }
 }
 
 #[test]

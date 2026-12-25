@@ -88,3 +88,5 @@ kynos = { git = "https://github.com/getkono/kynos", rev = "4e9c74921f0ff17dd18f4
 # The mock OIDC provider's signing keys (`tests/common/provider.rs`).
 ed25519-dalek = "3.0.0"
 ml-dsa = "0.1.2"
+# A paused clock, for the provider's cooldowns.
+tokio = { workspace = true, features = ["test-util"] }

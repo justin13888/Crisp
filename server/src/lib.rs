@@ -68,6 +68,7 @@ use kynos::server::shutdown::Shutdown;
 use crate::config::Config;
 use crate::limits::{Limiter, PgLimiter};
 use crate::metrics::exporter::{Exporter, MetricsListener, Pool, PoolProbe};
+use crate::oidc::HttpTransport;
 use crate::platform::PlatformKey;
 use crate::purge::Purger;
 use crate::state::App;
@@ -129,8 +130,20 @@ pub async fn run() -> eyre::Result<()> {
     let pool: Arc<dyn PoolProbe> = Arc::new(db.get_postgres_connection_pool().clone());
     let limiter: Arc<dyn Limiter> = Arc::new(PgLimiter::new(db.clone()));
     let storage: Arc<dyn Storage> = Arc::new(PgStorage::new(db));
-    let app = App::new(Arc::clone(&storage), platform, Arc::clone(&config))
+    let mut app = App::new(Arc::clone(&storage), platform, Arc::clone(&config))
         .with_limiter(Arc::clone(&limiter));
+    if let Some(oidc) = &config.oidc {
+        app = app.with_oidc(Arc::new(HttpTransport::new()?));
+        tracing::info!(
+            issuer = oidc.issuer.as_str(),
+            redirect_url = oidc.redirect_url.as_str(),
+            session_ttl_secs = oidc.session_ttl_secs,
+            "sign-in goes through an OpenID Connect provider"
+        );
+    } else {
+        tracing::info!("sign-in needs a Crisp key only (CRISP_OIDC_ISSUER is unset)");
+    }
+    tracing::info!(read_access = %config.read_access, "read access");
     let metrics = app.metrics.clone();
     let service = router(&config.http)
         .observe(metrics.observer())

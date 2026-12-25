@@ -46,6 +46,11 @@ fn every_kind_carries_its_stable_code() {
             403,
         ),
         (
+            OidcRequired::new("x").into_problem(),
+            code::OIDC_REQUIRED,
+            403,
+        ),
+        (
             Internal::logged("test", &"boom").into_problem(),
             code::INTERNAL,
             500,

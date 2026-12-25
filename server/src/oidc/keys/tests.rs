@@ -38,6 +38,35 @@ fn the_rfc_9964_vector_verifies() {
     assert!(key.verify_signature(&eddsa, &message, &signature).is_err());
 }
 
+/// Published examples of the algorithms `openidconnect` verifies.
+const JOSE: &str = include_str!("../../../tests/vectors/jose.json");
+
+#[test]
+fn the_published_rsa_ecdsa_and_ed25519_vectors_verify() {
+    let vectors: Vec<Value> = serde_json::from_str(JOSE).unwrap();
+    let algorithms = [
+        Core::RsaSsaPkcs1V15Sha256,
+        Core::EcdsaP256Sha256,
+        Core::EdDsa,
+    ]
+    .map(SigningAlg::Core);
+    assert_eq!(vectors.len(), algorithms.len());
+    for (vector, algorithm) in vectors.iter().zip(&algorithms) {
+        let source = &vector["source"];
+        let key: ProviderKey = serde_json::from_value(vector["jwk"].clone()).unwrap();
+        let (message, signature) = vector["jws"].as_str().unwrap().rsplit_once('.').unwrap();
+        let signature = URL_SAFE_NO_PAD.decode(signature).unwrap();
+        let verify = |algorithm: &SigningAlg, message: &str| {
+            key.verify_signature(algorithm, message.as_bytes(), &signature)
+        };
+        assert!(verify(algorithm, message).is_ok(), "{source}");
+        assert!(verify(algorithm, "other").is_err(), "{source}");
+        for other in algorithms.iter().filter(|other| *other != algorithm) {
+            assert!(verify(other, message).is_err(), "{source} as {other:?}");
+        }
+    }
+}
+
 #[test]
 fn the_allowlist_holds_no_symmetric_or_unsigned_algorithm() {
     let names: Vec<Value> = allowed_algorithms()

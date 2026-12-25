@@ -18,6 +18,7 @@ use kynos::middleware::{Continued, Interceptor, Next};
 use kynos::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::config::ReadAccess;
 use crate::error::ServiceUnavailable;
 use crate::platform::PlatformKey;
 use crate::state::{Platform, Settings, Store};
@@ -160,6 +161,16 @@ pub struct ServerInfo {
     pub abuse_contact: Option<String>,
     /// The operator's terms of service, or `null` when none are configured.
     pub terms_url: Option<String>,
+    /// Whether registering and signing in also need a login at the server's
+    /// OpenID Connect provider, started at `POST /auth/oidc/start`. Optional
+    /// on the wire: a server older than this field omits it and needs none.
+    #[serde(default)]
+    pub oidc_sign_in: bool,
+    /// Whether browsing, searching, and downloading need a session
+    /// (`CRISP_READ_ACCESS=accounts`). Optional on the wire: a server older
+    /// than this field omits it and serves anyone.
+    #[serde(default)]
+    pub reads_need_account: bool,
 }
 
 /// The embedded ingredient index's version, or `None` when it failed to load
@@ -252,7 +263,8 @@ pub async fn ready(Inject(storage): Inject<Store>) -> Result<Json<Readiness>, Se
 /// Advertises supported API and format versions, the embedded ingredient
 /// index's version, the platform keys, and the
 /// operator's abuse contact and terms (`CRISP_ABUSE_CONTACT`,
-/// `CRISP_TERMS_URL`).
+/// `CRISP_TERMS_URL`), and whether signing in needs its OpenID Connect
+/// provider and reading needs an account.
 #[kynos::get("/server-info")]
 #[kynos::public]
 pub async fn server_info(
@@ -272,6 +284,8 @@ pub async fn server_info(
         ingredient_index_version: ingredient_index_version(),
         abuse_contact: settings.moderation.abuse_contact.clone(),
         terms_url: settings.moderation.terms_url.clone(),
+        oidc_sign_in: settings.oidc.is_some(),
+        reads_need_account: settings.read_access == ReadAccess::Accounts,
     })
 }
 

@@ -7,10 +7,13 @@
 pub mod admin_guard;
 pub mod deletion;
 pub mod moderation;
+pub mod oidc;
 pub mod outage;
 pub mod quota;
 pub mod sessions;
 pub mod suggestions;
+#[path = "../oidc/support.rs"]
+pub mod support;
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -37,6 +40,15 @@ pub const UNREACHABLE: &[(&str, &str, &str)] = &[
     ("/api/v1/ready", "get", "500"),
     ("/api/v1/server-info", "get", "500"),
     ("/api/v1/platform-keys", "get", "500"),
+];
+
+/// The read routes `CRISP_READ_ACCESS=accounts` guards.
+pub const READS: [&str; 5] = [
+    "/api/v1/accounts/usr1down",
+    "/api/v1/bundles/doc1down",
+    "/api/v1/bundles/doc1down/rev1down",
+    "/api/v1/recipes",
+    "/api/v1/search",
 ];
 
 /// Sends `request` with a `media_type` body that declares one octet and never

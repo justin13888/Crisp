@@ -17,6 +17,7 @@ use crate::config::Config;
 use crate::error::Internal;
 use crate::limits::{Limiter, Limits, MemoryLimiter, Throttle};
 use crate::metrics::Metrics;
+use crate::oidc::{Provider, Transport};
 use crate::platform::PlatformKey;
 use crate::storage::Storage;
 
@@ -131,6 +132,10 @@ impl CpuPool {
     }
 }
 
+/// The OpenID Connect provider, where one is configured and connected.
+#[derive(Clone, Debug, Default)]
+pub struct Oidc(pub Option<Arc<Provider>>);
+
 /// The context every request handler is served with.
 #[derive(Provider)]
 pub struct App {
@@ -144,6 +149,8 @@ pub struct App {
     pub throttle: Throttle,
     /// The bounded pool verification and endorsement run on.
     pub cpu: CpuPool,
+    /// The OpenID Connect provider sign-in goes through.
+    pub oidc: Oidc,
     /// The operational metrics registry; recorded into by the router's
     /// [`Metrics::observer`], the [`CpuPool`], and the purge task.
     #[provide(skip)]
@@ -160,7 +167,9 @@ impl App {
     /// `config.http.limits`, a fresh [`Metrics`] registry, and a [`CpuPool`]
     /// bounded by `config.http.verify_concurrency`. A server sharing its
     /// database with other replicas swaps the counters for shared ones with
-    /// [`App::with_limiter`].
+    /// [`App::with_limiter`]. A server whose `config.oidc` names a provider
+    /// connects it with [`App::with_oidc`]; until then its sign-in routes
+    /// answer 500.
     #[must_use]
     pub fn new(storage: Arc<dyn Storage>, platform: Arc<PlatformKey>, config: Arc<Config>) -> Self {
         let throttle = Throttle(Arc::new(Limits::new(
@@ -175,6 +184,7 @@ impl App {
             settings: Settings(config),
             throttle,
             cpu,
+            oidc: Oidc::default(),
             metrics,
             sessions: SessionAuthenticator,
         }
@@ -185,6 +195,15 @@ impl App {
     #[must_use]
     pub fn with_limiter(mut self, limiter: Arc<dyn Limiter>) -> Self {
         self.throttle = Throttle(Arc::new(Limits::new(self.settings.http.limits, limiter)));
+        self
+    }
+
+    /// This context with the provider `config.oidc` names, if any, reached
+    /// through `transport`.
+    #[must_use]
+    pub fn with_oidc(mut self, transport: Arc<dyn Transport>) -> Self {
+        let provider = |options| Arc::new(Provider::new(options, transport));
+        self.oidc = Oidc(self.settings.oidc.clone().map(provider));
         self
     }
 }

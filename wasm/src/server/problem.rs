@@ -32,7 +32,7 @@ macro_rules! problems {
 }
 
 problems! {
-    AccountProfileError { Status400, Status404, Status500, Status503 },
+    AccountProfileError { Status400, Status401, Status404, Status500, Status503 },
     AccountUsageError { Status401, Status500, Status503 },
     ChallengeError { Status400, Status408, Status413, Status415, Status422, Status429, Status500, Status503 },
     LoginError { Status400, Status401, Status403, Status408, Status413, Status415, Status422, Status429, Status500, Status503 },
@@ -40,13 +40,13 @@ problems! {
     LogoutAllError { Status401, Status500, Status503 },
     RegisterError { Status400, Status403, Status408, Status409, Status413, Status415, Status422, Status429, Status500, Status503 },
     PublishError { Status400, Status401, Status403, Status408, Status409, Status413, Status415, Status422, Status429, Status500, Status503, Status507 },
-    GetLatestError { Status400, Status404, Status410, Status500, Status503 },
-    GetExactError { Status400, Status404, Status410, Status500, Status503 },
+    GetLatestError { Status400, Status401, Status404, Status410, Status500, Status503 },
+    GetExactError { Status400, Status401, Status404, Status410, Status500, Status503 },
     UnpublishDocumentError { Status400, Status401, Status403, Status404, Status500, Status503 },
     UnpublishRevisionError { Status400, Status401, Status403, Status404, Status500, Status503 },
     DeleteAccountError { Status401, Status403, Status500, Status503 },
-    BrowseError { Status400, Status429, Status500, Status503 },
-    SearchError { Status400, Status429, Status500, Status503 },
+    BrowseError { Status400, Status401, Status429, Status500, Status503 },
+    SearchError { Status400, Status401, Status429, Status500, Status503 },
     RevocationsError { Status429, Status500, Status503 },
     FileSuggestionError { Status400, Status401, Status408, Status409, Status413, Status415, Status422, Status429, Status500, Status503 },
 }

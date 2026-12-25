@@ -5,13 +5,14 @@
 
 use kynos::error::rejection::AuthRejection;
 use kynos::prelude::*;
-use kynos::security::auth::{Scoped, Scopes};
+use kynos::security::auth::{MaybeAuth, Scoped, Scopes};
 use kynos::security::carrier::BearerToken;
 use kynos::security::carrier::presented::Presented;
 use kynos::security::{Authenticator, Authorizer, Head, Scope};
 
 use sea_orm::DbErr;
 
+use crate::config::ReadAccess;
 use crate::db::account;
 use crate::error::{DbFailure, Internal, ServiceUnavailable};
 use crate::state::App;
@@ -77,6 +78,25 @@ impl From<DbFailure> for SessionError {
 )]
 pub struct SessionToken;
 
+/// The same session token on a route that publishes recipes or accounts:
+/// ignored while `CRISP_READ_ACCESS` is `public`, and required when it is
+/// `accounts`. Its carrier is optional because only the authenticator knows
+/// which of the two the server runs with.
+#[derive(SecurityScheme)]
+#[security(bearer, carrier = optional)]
+#[security(
+    name = "sessionToken",
+    forbids = false,
+    credential = (),
+    scope = Grant,
+    description = "An opaque session token issued by `POST /api/v1/auth/login`."
+)]
+pub struct ReadToken;
+
+/// The guard of a read route. The description lists anonymous access beside
+/// the token, since a server may allow it.
+pub type Reader = MaybeAuth<ReadToken>;
+
 /// What a session may be granted beyond acting as its own account.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grant {
@@ -116,13 +136,14 @@ fn authorized(caller: &AuthAccount, scopes: &[Grant], admins: &impl Fn(&str) -> 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SessionAuthenticator;
 
-impl Authenticator<SessionToken, App> for SessionAuthenticator {
-    type Error = SessionError;
-
-    async fn authenticate(
-        &self,
+impl SessionAuthenticator {
+    /// The account `presented` authenticates as.
+    ///
+    /// With an OpenID Connect provider configured, only a session signed in
+    /// through it counts, so turning the provider on ends every earlier one.
+    /// The provider itself is never asked: its outage leaves sessions alone.
+    async fn account(
         presented: Presented<BearerToken>,
-        _head: Head<'_>,
         context: &App,
     ) -> Result<AuthAccount, SessionError> {
         let token = presented.require()?.into_inner();
@@ -131,7 +152,14 @@ impl Authenticator<SessionToken, App> for SessionAuthenticator {
             tracing::debug!(what, "lookup failed during authentication; refusing");
             Err(SessionError::from(DbFailure::from(error)))
         };
-        let session = match context.storage.valid_session(&token).await {
+        let found = match &context.settings.oidc {
+            Some(oidc) => {
+                let issuer = oidc.issuer.as_str();
+                context.storage.valid_linked_session(&token, issuer).await
+            }
+            None => context.storage.valid_session(&token).await,
+        };
+        let session = match found {
             Ok(Some(session)) => session,
             Ok(None) => {
                 tracing::debug!("bearer token unknown or expired");
@@ -154,6 +182,47 @@ impl Authenticator<SessionToken, App> for SessionAuthenticator {
             }
             Err(error) => failed("account", error),
         }
+    }
+}
+
+impl Authenticator<SessionToken, App> for SessionAuthenticator {
+    type Error = SessionError;
+
+    async fn authenticate(
+        &self,
+        presented: Presented<BearerToken>,
+        _head: Head<'_>,
+        context: &App,
+    ) -> Result<AuthAccount, SessionError> {
+        Self::account(presented, context).await
+    }
+}
+
+impl Authenticator<ReadToken, App> for SessionAuthenticator {
+    type Error = SessionError;
+
+    async fn authenticate(
+        &self,
+        presented: Presented<BearerToken>,
+        _head: Head<'_>,
+        context: &App,
+    ) -> Result<(), SessionError> {
+        match context.settings.read_access {
+            // Whatever was presented is left unread: an expired session must
+            // not cost its holder what an anonymous reader gets.
+            ReadAccess::Public => Ok(()),
+            ReadAccess::Accounts => Self::account(presented, context).await.map(drop),
+        }
+    }
+}
+
+impl Authorizer<ReadToken, App, Grant> for SessionAuthenticator {
+    async fn authorize(&self, (): &(), scopes: &[Grant], _: &App) -> Result<(), SessionError> {
+        // No route demands a scope of a reader.
+        if scopes.is_empty() {
+            return Ok(());
+        }
+        Err(AuthRejection::forbidden().into())
     }
 }
 

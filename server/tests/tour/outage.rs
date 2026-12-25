@@ -31,7 +31,7 @@ use crate::common::{
 
 /// A [`Storage`] whose database is unreachable: every call fails the way an
 /// exhausted or disconnected pool does.
-struct DownStorage;
+pub struct DownStorage;
 
 /// The error a pool reports when no connection can be had in time.
 fn down() -> DbErr {
@@ -279,14 +279,7 @@ pub async fn probes_and_outages(coverage: &Coverage) {
     );
     let login = json!({ "nonce": "00", "signature": "00" });
     assert_unavailable(&c.post("/api/v1/auth/login").json(&login).send().await);
-    for path in [
-        "/api/v1/accounts/usr1down",
-        "/api/v1/bundles/doc1down",
-        "/api/v1/bundles/doc1down/rev1down",
-        "/api/v1/recipes",
-        "/api/v1/search",
-        "/api/v1/revocations",
-    ] {
+    for path in super::READS.into_iter().chain(["/api/v1/revocations"]) {
         assert_unavailable(&c.get(path).send().await);
     }
 

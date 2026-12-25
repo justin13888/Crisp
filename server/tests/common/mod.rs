@@ -42,7 +42,7 @@ pub const PLATFORM_SEED: [u8; 32] = [42u8; 32];
 
 mod mock;
 mod moderation;
-mod oidc;
+pub mod oidc;
 mod rows;
 mod suggestions;
 

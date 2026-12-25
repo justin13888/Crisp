@@ -55,6 +55,19 @@
         ],
         "type": "object"
       },
+      "BackchannelLogout": {
+        "description": "The `POST /api/v1/auth/oidc/backchannel-logout` form.",
+        "properties": {
+          "logout_token": {
+            "description": "The provider's signed logout token.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "logout_token"
+        ],
+        "type": "object"
+      },
       "Category": {
         "description": "Why something is reported, taken down, or suspended.",
         "enum": [
@@ -249,6 +262,88 @@
           "usr_id",
           "token",
           "expires_at"
+        ],
+        "type": "object"
+      },
+      "OidcLoginRequest": {
+        "description": "The `POST /api/v1/auth/oidc/login` request body.",
+        "properties": {
+          "code": {
+            "description": "The one-time code from the return URL's fragment.",
+            "type": "string"
+          },
+          "nonce": {
+            "description": "The nonce from the matching challenge.",
+            "type": "string"
+          },
+          "signature": {
+            "description": "The composite signature over the challenge message, hex-encoded.",
+            "type": "string"
+          },
+          "verifier": {
+            "description": "The verifier the login started with.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "nonce",
+          "signature",
+          "code",
+          "verifier"
+        ],
+        "type": "object"
+      },
+      "OidcRegisterRequest": {
+        "description": "The `POST /api/v1/auth/oidc/register` request body.",
+        "properties": {
+          "code": {
+            "description": "The one-time code from the return URL's fragment.",
+            "type": "string"
+          },
+          "profile": {
+            "description": "The hex-encoded `signed-profile` CBOR, as `POST /auth/register` takes.",
+            "type": "string"
+          },
+          "verifier": {
+            "description": "The verifier the login started with.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile",
+          "code",
+          "verifier"
+        ],
+        "type": "object"
+      },
+      "OidcStartRequest": {
+        "description": "The `POST /api/v1/auth/oidc/start` request body.",
+        "properties": {
+          "return_to": {
+            "description": "The web app page the browser returns to: a URL without a fragment, on\nthe redirect URL's own origin or one of `CRISP_ALLOWED_ORIGINS`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "return_to"
+        ],
+        "type": "object"
+      },
+      "OidcStartResponse": {
+        "description": "The `POST /api/v1/auth/oidc/start` response body.",
+        "properties": {
+          "authorization_url": {
+            "description": "The provider page to send the browser to.",
+            "type": "string"
+          },
+          "verifier": {
+            "description": "A secret to keep in the browser that goes there; the one-time code it\ncomes back with is good only together with it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorization_url",
+          "verifier"
         ],
         "type": "object"
       },
@@ -786,12 +881,20 @@
             },
             "type": "array"
           },
+          "oidc_sign_in": {
+            "description": "Whether registering and signing in also need a login at the server's\nOpenID Connect provider, started at `POST /auth/oidc/start`. Optional\non the wire: a server older than this field omits it and needs none.",
+            "type": "boolean"
+          },
           "platform_keys": {
             "description": "The platform keys clients use to verify endorsements offline: the\ncurrent key first, then every retired key the server still holds.",
             "items": {
               "$ref": "#/components/schemas/PlatformKeyInfo"
             },
             "type": "array"
+          },
+          "reads_need_account": {
+            "description": "Whether browsing, searching, and downloading need a session\n(`CRISP_READ_ACCESS=accounts`). Optional on the wire: a server older\nthan this field omits it and serves anyone.",
+            "type": "boolean"
           },
           "terms_url": {
             "description": "The operator's terms of service, or `null` when none are configured.",
@@ -1586,7 +1689,7 @@
     },
     "/api/v1/accounts/{usr_id}": {
       "get": {
-        "description": "The bytes are a `signed-profile` (canonical CBOR); any client can\nre-verify them with `crisp-core`'s `verify_profile`, so the display name\nstays self-asserted even when read back from the server.",
+        "description": "The bytes are a `signed-profile` (canonical CBOR); any client can\nre-verify them with `crisp-core`'s `verify_profile`, so the display name\nstays self-asserted even when read back from the server.\n\nPublic unless `CRISP_READ_ACCESS=accounts`, which asks for a session.",
         "operationId": "account_profile",
         "parameters": [
           {
@@ -1719,6 +1822,38 @@
             },
             "description": "Bad Request"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "example": "Bearer",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -1788,6 +1923,12 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "sessionToken": []
+          },
+          {}
+        ],
         "summary": "Returns an account's self-signed profile."
       }
     },
@@ -5056,7 +5197,7 @@
     },
     "/api/v1/auth/login": {
       "post": {
-        "description": "The nonce is consumed atomically before anything else, so it can be\nredeemed at most once — a replayed or concurrent second login fails. A\nsuspended account that answers correctly is refused 403\n`account_suspended`.\n\nThrottled per client address (see [`crate::limits`]).",
+        "description": "The nonce is consumed atomically before anything else, so it can be\nredeemed at most once — a replayed or concurrent second login fails. A\nsuspended account that answers correctly is refused 403\n`account_suspended`.\n\nA server that signs in through an OpenID Connect provider refuses it 403\n`oidc_required`; see [`oidc::redeem::oidc_login`].\n\nThrottled per client address (see [`crate::limits`]).",
         "operationId": "login",
         "requestBody": {
           "content": {
@@ -5230,30 +5371,56 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "allOf": [
+                  "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Problem"
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "account_suspended",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:account-suspended",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
+                        }
+                      ]
                     },
                     {
-                      "properties": {
-                        "code": {
-                          "const": "account_suspended",
-                          "type": "string"
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
                         },
-                        "type": {
-                          "const": "urn:crisp:problem:account-suspended",
-                          "type": "string"
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "oidc_required",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:oidc-required",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
                         }
-                      },
-                      "required": [
-                        "code"
                       ]
                     }
                   ]
                 }
               }
             },
-            "description": "Account suspended"
+            "description": "Account suspended; OIDC sign-in required"
           },
           "408": {
             "content": {
@@ -5762,9 +5929,1661 @@
         "summary": "Ends every session of the caller's account, including the one that authenticated this request: every token it was ever issued stops authenticating immediately, on every device."
       }
     },
+    "/api/v1/auth/oidc/backchannel-logout": {
+      "post": {
+        "description": "It is not rate limited, so a burst of logouts is never dropped.",
+        "operationId": "backchannel_logout",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/BackchannelLogout"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "the request succeeded, and the response has no body",
+            "headers": {
+              "Cache-Control": {
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "const": "no-store",
+                      "type": "string"
+                    }
+                  }
+                },
+                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
+                "required": true
+              },
+              "Referrer-Policy": {
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "const": "no-referrer",
+                      "type": "string"
+                    }
+                  }
+                },
+                "description": "A request this response causes carries no `Referer`",
+                "required": true
+              },
+              "X-Content-Type-Options": {
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "const": "nosniff",
+                      "type": "string"
+                    }
+                  }
+                },
+                "description": "The response is not to be read as any type but its `Content-Type`",
+                "required": true
+              },
+              "X-Frame-Options": {
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "const": "DENY",
+                      "type": "string"
+                    }
+                  }
+                },
+                "description": "The response is not to be rendered in a frame",
+                "required": true
+              },
+              "X-Request-Id": {
+                "description": "The identifier this request is correlated by",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "crisp-api-version": {
+                "description": "The API version that served the response.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "crisp-format-version": {
+                "description": "The bundle format version this server implements.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "const": "about:blank",
+                              "type": "string"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "bad_request",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:bad-request",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request; Bad request"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Payload Too Large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "detail": {
+                                "type": "string"
+                              },
+                              "pointer": {
+                                "format": "json-pointer",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "errors"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal server error; the operation failed unexpectedly and was recovered"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "const": "unavailable",
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "urn:crisp:problem:service-unavailable",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "summary": "The provider's back-channel logout (OpenID Connect Back-Channel Logout 1.0): ends every session the token names, by `sid` where both have one and by `sub` otherwise, and every sign-in it overlaps. A token is accepted once; an invalid or replayed one is refused 400."
+      }
+    },
+    "/api/v1/auth/oidc/callback": {
+      "get": {
+        "description": "The login is consumed before anything is sent, so a replayed callback\nfinds nothing. Without a login there is no page to return to: 400.",
+        "operationId": "oidc_callback",
+        "parameters": [
+          {
+            "description": "The login this answers.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The provider's authorization code.",
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Why there is no code, e.g. `access_denied`.",
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The provider's issuer identifier (RFC 9207), when it sends one.",
+            "in": "query",
+            "name": "iss",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "the response to this request is at the URI given by `Location`, retrieved with GET",
+            "headers": {
+              "Location": {
+                "description": "Where to go instead",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "errors": {
+                              "items": {
+                                "properties": {
+                                  "detail": {
+                                    "type": "string"
+                                  },
+                                  "pointer": {
+                                    "format": "json-pointer",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "pointer",
+                                  "detail"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "type": {
+                              "const": "about:blank",
+                              "type": "string"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "bad_request",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:bad-request",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request; Bad request"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal server error; the operation failed unexpectedly and was recovered"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "const": "unavailable",
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "urn:crisp:problem:service-unavailable",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "summary": "Where the provider sends the browser. It exchanges the provider's code and redirects to the web app with either `#oidc_code=…`, a single-use code good for five minutes, or `#oidc_error=…`: `denied`, `unavailable`, or `failed`."
+      }
+    },
+    "/api/v1/auth/oidc/login": {
+      "post": {
+        "description": "An account registered before the server had a provider is linked to the\nlogin's subject here. One linked to another subject is refused 403\n`forbidden`.\n\nThrottled per client address (see [`crate::limits`]).",
+        "operationId": "oidc_login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OidcLoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "const": "no-store",
+                      "type": "string"
+                    }
+                  }
+                },
+                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
+                "required": true
+              },
+              "Referrer-Policy": {
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "const": "no-referrer",
+                      "type": "string"
+                    }
+                  }
+                },
+                "description": "A request this response causes carries no `Referer`",
+                "required": true
+              },
+              "X-Content-Type-Options": {
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "const": "nosniff",
+                      "type": "string"
+                    }
+                  }
+                },
+                "description": "The response is not to be read as any type but its `Content-Type`",
+                "required": true
+              },
+              "X-Frame-Options": {
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "const": "DENY",
+                      "type": "string"
+                    }
+                  }
+                },
+                "description": "The response is not to be rendered in a frame",
+                "required": true
+              },
+              "X-Request-Id": {
+                "description": "The identifier this request is correlated by",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "crisp-api-version": {
+                "description": "The API version that served the response.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "crisp-format-version": {
+                "description": "The bundle format version this server implements.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "const": "about:blank",
+                              "type": "string"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "bad_request",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:bad-request",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request; Bad request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "const": "unauthorized",
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "urn:crisp:problem:unauthorized",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "account_suspended",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:account-suspended",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "oidc_required",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:oidc-required",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "forbidden",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:forbidden",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Account suspended; OIDC sign-in required; Forbidden"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Payload Too Large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "detail": {
+                                "type": "string"
+                              },
+                              "pointer": {
+                                "format": "json-pointer",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "errors"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "const": "rate_limited",
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "urn:crisp:problem:too-many-requests",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Too many requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until the request would be allowed (at least 1).",
+                "required": true,
+                "schema": {
+                  "format": "uint64",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal server error; the operation failed unexpectedly and was recovered"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "const": "unavailable",
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "urn:crisp:problem:service-unavailable",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "summary": "Issues a session for a finished login *and* an answered key challenge: [`crate::auth::login`], plus the one-time code, which it spends."
+      }
+    },
+    "/api/v1/auth/oidc/register": {
+      "post": {
+        "description": "Throttled per client address (see [`crate::limits`]).",
+        "operationId": "oidc_register",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OidcRegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "const": "no-store",
+                      "type": "string"
+                    }
+                  }
+                },
+                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
+                "required": true
+              },
+              "Referrer-Policy": {
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "const": "no-referrer",
+                      "type": "string"
+                    }
+                  }
+                },
+                "description": "A request this response causes carries no `Referer`",
+                "required": true
+              },
+              "X-Content-Type-Options": {
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "const": "nosniff",
+                      "type": "string"
+                    }
+                  }
+                },
+                "description": "The response is not to be read as any type but its `Content-Type`",
+                "required": true
+              },
+              "X-Frame-Options": {
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "const": "DENY",
+                      "type": "string"
+                    }
+                  }
+                },
+                "description": "The response is not to be rendered in a frame",
+                "required": true
+              },
+              "X-Request-Id": {
+                "description": "The identifier this request is correlated by",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "crisp-api-version": {
+                "description": "The API version that served the response.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "crisp-format-version": {
+                "description": "The bundle format version this server implements.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "const": "about:blank",
+                              "type": "string"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "bad_request",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:bad-request",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request; Bad request"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "account_suspended",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:account-suspended",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "oidc_required",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:oidc-required",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Account suspended; OIDC sign-in required"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "const": "conflict",
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "urn:crisp:problem:conflict",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Payload Too Large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "detail": {
+                                "type": "string"
+                              },
+                              "pointer": {
+                                "format": "json-pointer",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "errors"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "const": "rate_limited",
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "urn:crisp:problem:too-many-requests",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Too many requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until the request would be allowed (at least 1).",
+                "required": true,
+                "schema": {
+                  "format": "uint64",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal server error; the operation failed unexpectedly and was recovered"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "const": "unavailable",
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "urn:crisp:problem:service-unavailable",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "summary": "Creates an account for a finished login: [`crate::auth::register`], plus the one-time code of the provider login the account is linked to. The code stays good for the sign-in that follows."
+      }
+    },
+    "/api/v1/auth/oidc/start": {
+      "post": {
+        "description": "Throttled per client address, from the login budget (see\n[`crate::limits`]).",
+        "operationId": "oidc_start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OidcStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcStartResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "Cache-Control": {
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "const": "no-store",
+                      "type": "string"
+                    }
+                  }
+                },
+                "description": "No cache may store this response, per RFC 9111 section 5.2.2.5",
+                "required": true
+              },
+              "Referrer-Policy": {
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "const": "no-referrer",
+                      "type": "string"
+                    }
+                  }
+                },
+                "description": "A request this response causes carries no `Referer`",
+                "required": true
+              },
+              "X-Content-Type-Options": {
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "const": "nosniff",
+                      "type": "string"
+                    }
+                  }
+                },
+                "description": "The response is not to be read as any type but its `Content-Type`",
+                "required": true
+              },
+              "X-Frame-Options": {
+                "content": {
+                  "text/plain": {
+                    "schema": {
+                      "const": "DENY",
+                      "type": "string"
+                    }
+                  }
+                },
+                "description": "The response is not to be rendered in a frame",
+                "required": true
+              },
+              "X-Request-Id": {
+                "description": "The identifier this request is correlated by",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "crisp-api-version": {
+                "description": "The API version that served the response.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "crisp-format-version": {
+                "description": "The bundle format version this server implements.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "type": {
+                              "const": "about:blank",
+                              "type": "string"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "bad_request",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:bad-request",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Bad Request; Bad request"
+          },
+          "408": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request Timeout"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Payload Too Large"
+          },
+          "415": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "errors": {
+                          "items": {
+                            "properties": {
+                              "detail": {
+                                "type": "string"
+                              },
+                              "pointer": {
+                                "format": "json-pointer",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "pointer",
+                              "detail"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "errors"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "const": "rate_limited",
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "urn:crisp:problem:too-many-requests",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Too many requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until the request would be allowed (at least 1).",
+                "required": true,
+                "schema": {
+                  "format": "uint64",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Internal server error; the operation failed unexpectedly and was recovered"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "const": "unavailable",
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "urn:crisp:problem:service-unavailable",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Service unavailable"
+          }
+        },
+        "summary": "Starts a sign-in: remembers it, and answers the provider page to open."
+      }
+    },
     "/api/v1/auth/register": {
       "post": {
-        "description": "The submitted profile's signature is verified before any field is trusted;\nthe `usr…` id is then derived from the profile's key set. Uniqueness is\nenforced on both the username and the key: a duplicate key and a duplicate\nusername are distinct conflicts, so the client can tell \"this is already\nyour identity\" apart from \"name taken\". A suspended key is refused 403\n`account_suspended` before either check, even after its account is\ndeleted.\n\nThrottled per client address (see [`crate::limits`]).",
+        "description": "The submitted profile's signature is verified before any field is trusted;\nthe `usr…` id is then derived from the profile's key set. Uniqueness is\nenforced on both the username and the key: a duplicate key and a duplicate\nusername are distinct conflicts, so the client can tell \"this is already\nyour identity\" apart from \"name taken\". A suspended key is refused 403\n`account_suspended` before either check, even after its account is\ndeleted.\n\nA server that signs in through an OpenID Connect provider refuses it 403\n`oidc_required`; see [`oidc::redeem::oidc_register`].\n\nThrottled per client address (see [`crate::limits`]).",
         "operationId": "register",
         "requestBody": {
           "content": {
@@ -5909,30 +7728,56 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "allOf": [
+                  "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Problem"
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "account_suspended",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:account-suspended",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
+                        }
+                      ]
                     },
                     {
-                      "properties": {
-                        "code": {
-                          "const": "account_suspended",
-                          "type": "string"
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
                         },
-                        "type": {
-                          "const": "urn:crisp:problem:account-suspended",
-                          "type": "string"
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "oidc_required",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:oidc-required",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
                         }
-                      },
-                      "required": [
-                        "code"
                       ]
                     }
                   ]
                 }
               }
             },
-            "description": "Account suspended"
+            "description": "Account suspended; OIDC sign-in required"
           },
           "408": {
             "content": {
@@ -7134,7 +8979,7 @@
         "summary": "Removes every revision of a document that the caller published, leaving revisions co-authors published."
       },
       "get": {
-        "description": "Answers 410 `removed`, with the reason category, once an administrator\nhas taken every remaining revision down.",
+        "description": "Answers 410 `removed`, with the reason category, once an administrator\nhas taken every remaining revision down.\n\nPublic unless `CRISP_READ_ACCESS=accounts`, which asks for a session.",
         "operationId": "get_latest",
         "parameters": [
           {
@@ -7267,6 +9112,38 @@
             },
             "description": "Bad Request"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "example": "Bearer",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -7369,6 +9246,12 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "sessionToken": []
+          },
+          {}
+        ],
         "summary": "Returns the latest endorsed bundle for a document."
       }
     },
@@ -7649,7 +9532,7 @@
         "summary": "Removes one revision the caller published."
       },
       "get": {
-        "description": "Answers 410 `removed`, with the reason category, when an administrator\ntook the revision or its whole document down.",
+        "description": "Answers 410 `removed`, with the reason category, when an administrator\ntook the revision or its whole document down.\n\nPublic unless `CRISP_READ_ACCESS=accounts`, which asks for a session.",
         "operationId": "get_exact",
         "parameters": [
           {
@@ -7791,6 +9674,38 @@
             },
             "description": "Bad Request"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "example": "Bearer",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -7893,6 +9808,12 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "sessionToken": []
+          },
+          {}
+        ],
         "summary": "Returns one exact endorsed revision of a document."
       }
     },
@@ -8626,7 +10547,7 @@
     },
     "/api/v1/recipes": {
       "get": {
-        "description": "Shares the query budget with search, per client address (see\n[`crate::limits`]).",
+        "description": "Shares the query budget with search, per client address (see\n[`crate::limits`]).\n\nPublic unless `CRISP_READ_ACCESS=accounts`, which asks for a session.",
         "operationId": "browse",
         "parameters": [
           {
@@ -8802,6 +10723,38 @@
             },
             "description": "Bad Request; Bad request"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "example": "Bearer",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "429": {
             "content": {
               "application/problem+json": {
@@ -8882,6 +10835,12 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "sessionToken": []
+          },
+          {}
+        ],
         "summary": "Lists indexed recipes, newest first."
       }
     },
@@ -9445,7 +11404,7 @@
     },
     "/api/v1/search": {
       "get": {
-        "description": "Shares the query budget with browse, per client address (see\n[`crate::limits`]).",
+        "description": "Shares the query budget with browse, per client address (see\n[`crate::limits`]).\n\nPublic unless `CRISP_READ_ACCESS=accounts`, which asks for a session.",
         "operationId": "search",
         "parameters": [
           {
@@ -9684,6 +11643,38 @@
             },
             "description": "Bad Request; Bad request"
           },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "about:blank",
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Unauthorized",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "The challenge the client must answer, per RFC 9110 section 11.6.1.",
+                "example": "Bearer",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "429": {
             "content": {
               "application/problem+json": {
@@ -9764,6 +11755,12 @@
             "description": "Service unavailable"
           }
         },
+        "security": [
+          {
+            "sessionToken": []
+          },
+          {}
+        ],
         "summary": "Full-text and faceted recipe search."
       }
     },
@@ -9862,7 +11859,7 @@
             "description": "the operation failed unexpectedly and was recovered"
           }
         },
-        "summary": "Advertises supported API and format versions, the embedded ingredient index's version, the platform keys, and the operator's abuse contact and terms (`CRISP_ABUSE_CONTACT`, `CRISP_TERMS_URL`)."
+        "summary": "Advertises supported API and format versions, the embedded ingredient index's version, the platform keys, and the operator's abuse contact and terms (`CRISP_ABUSE_CONTACT`, `CRISP_TERMS_URL`), and whether signing in needs its OpenID Connect provider and reading needs an account."
       }
     }
   }
