@@ -534,12 +534,13 @@ bodies a little over 16 MiB.
 `ghcr.io/justin13888/crisp-server` and `ghcr.io/justin13888/crisp-web`, and the
 overlay's `images` names the release to run. Deploy a pinned tag or digest,
 never `latest`. To build your own instead, from a release tag with the
-repository root as the context (`--pull` picks up base-image security fixes):
+repository root as the context (the Dockerfiles pin their base images by
+digest):
 
 ```bash
 git checkout <release tag>
-podman build --pull -f server/Dockerfile -t registry.example.com/crisp-server:1.2.3 .
-podman build --pull -f client/Dockerfile -t registry.example.com/crisp-web:1.2.3 .
+podman build -f server/Dockerfile -t registry.example.com/crisp-server:1.2.3 .
+podman build -f client/Dockerfile -t registry.example.com/crisp-web:1.2.3 .
 podman push registry.example.com/crisp-server:1.2.3
 podman push registry.example.com/crisp-web:1.2.3
 ```
@@ -1000,9 +1001,9 @@ against its requests, and the database's storage, which grows with content.
    ```
 
    If you build the images yourself, build and push them first
-   ([First deployment](#first-deployment)). `build --pull` picks up base-image
-   security fixes, so rebuild and roll out at least monthly even without a
-   release.
+   ([First deployment](#first-deployment)). Base-image security fixes arrive
+   as new digests in the Dockerfiles, so at least monthly, even without a
+   release, copy the current digests from `master`'s, rebuild, and roll out.
 4. Watch the logs (`kubectl -n crisp logs -f deployment/crisp-server`) for the
    migration and `platform endorsement key ready`, and check that the
    `usr_id` in `server-info` is unchanged.
