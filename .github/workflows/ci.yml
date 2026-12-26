@@ -21,6 +21,21 @@ jobs:
       - name: File size
         run: just file-size
 
+  dockerfiles:
+    name: Base images are pinned
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: just
+      - name: Every FROM names a digest
+        run: just dockerfiles-check
+
   manifests:
     name: Kubernetes manifests
     runs-on: ubuntu-latest

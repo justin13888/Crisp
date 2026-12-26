@@ -1,0 +1,16 @@
+# Raises the digest of each base image when its tag moves, which is how the
+# images receive security fixes. One group, so the Rust image that both
+# Dockerfiles use never differs between them.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directories:
+      - /client
+      - /server
+    schedule:
+      interval: weekly
+    groups:
+      base-images:
+        patterns: ["*"]
+    commit-message:
+      prefix: build

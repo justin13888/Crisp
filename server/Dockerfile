@@ -4,15 +4,12 @@
 # Build and runtime images share one Debian release (bookworm), so the binary
 # links against the same glibc it runs with.
 #
-# Base image policy: both tags are pinned to a Debian release, not to a digest.
-# `rust:1-slim-bookworm` tracks the latest stable compiler, as
-# rust-toolchain.toml's `stable` channel does for development and CI, and
-# `debian:bookworm-slim` receives Debian security updates under the same tag.
-# Nothing here bumps a digest automatically, so a digest pin would freeze
-# security fixes instead of securing the build. Rebuild with `--pull` on every
-# release and at least monthly (docs/deployment.md, "Upgrades").
+# Base image policy: every FROM names a tag and the digest it had, so one commit
+# always builds from the same bases. The tag says what to follow (the latest
+# stable compiler, Debian's security updates) and Dependabot
+# (.github/dependabot.yml) raises the digest when the tag moves.
 
-FROM rust:1-slim-bookworm AS builder
+FROM rust:1-slim-bookworm@sha256:47145dcd375f5f2a29b245a79009b5a341c6001cf42e9bff5f5e5ab9f4abf16a AS builder
 WORKDIR /workspace
 
 # The repo's rust-toolchain.toml is deliberately NOT copied: it pins developer
@@ -58,7 +55,7 @@ COPY server/ server/
 RUN touch core/src/lib.rs server/src/lib.rs server/src/main.rs \
     && cargo build --release --locked -p crisp-server
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \

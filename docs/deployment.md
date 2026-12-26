@@ -534,12 +534,13 @@ bodies a little over 16 MiB.
 `ghcr.io/justin13888/crisp-server` and `ghcr.io/justin13888/crisp-web`, and the
 overlay's `images` names the release to run. Deploy a pinned tag or digest,
 never `latest`. To build your own instead, from a release tag with the
-repository root as the context (`--pull` picks up base-image security fixes):
+repository root as the context (the Dockerfiles pin their base images by
+digest):
 
 ```bash
 git checkout <release tag>
-podman build --pull -f server/Dockerfile -t registry.example.com/crisp-server:1.2.3 .
-podman build --pull -f client/Dockerfile -t registry.example.com/crisp-web:1.2.3 .
+podman build -f server/Dockerfile -t registry.example.com/crisp-server:1.2.3 .
+podman build -f client/Dockerfile -t registry.example.com/crisp-web:1.2.3 .
 podman push registry.example.com/crisp-server:1.2.3
 podman push registry.example.com/crisp-web:1.2.3
 ```
@@ -597,6 +598,44 @@ The `client addresses` line must name the pod CIDR, and the log must hold no
 The image also carries a `HEALTHCHECK` against `GET /api/v1/health`, for
 running it locally with `podman run` or `docker run`; Kubernetes ignores it
 and uses the probes above.
+
+### Verifying a release
+
+The release workflow signs a provenance attestation for both images and for
+each `crisp-mcp` archive. Releases up to `0.1.0-rc.1` have none. With the
+[GitHub CLI](https://cli.github.com/) signed in, check that this repository
+built what you are about to run:
+
+```bash
+gh attestation verify oci://ghcr.io/justin13888/crisp-server:<version> -R justin13888/Crisp
+gh attestation verify oci://ghcr.io/justin13888/crisp-web:<version> -R justin13888/Crisp
+gh attestation verify crisp-mcp-x86_64-unknown-linux-gnu.tar.gz -R justin13888/Crisp
+```
+
+It fails for anything built elsewhere, your own builds included. A tag can
+move after you check it, so deploy the digest the command prints: in the
+overlay's `images`, `digest: sha256:…` in place of `newTag`.
+
+Each image also carries an SBOM, which lists its operating system packages:
+
+```bash
+docker buildx imagetools inspect ghcr.io/justin13888/crisp-server:<version> \
+  --format '{{ json .SBOM.SPDX }}'
+```
+
+The SBOM does not list what is compiled into Crisp itself, so a package's
+absence from it does not mean the release is unaffected by an advisory. Look
+for a Rust crate in `Cargo.lock` (the server, `crisp-mcp`, and the web app's
+engine) and for an npm package in `client/bun.lock` (the web app), both at the
+release's tag:
+
+```bash
+git show v<version>:Cargo.lock | grep -A1 '^name = "<crate>"$'
+git show v<version>:client/bun.lock | grep -F '"<package>@'
+```
+
+Both files cover more than ships, such as test and build tools, so a match
+means the release may be affected.
 
 ## Serving the web client
 
@@ -1000,9 +1039,9 @@ against its requests, and the database's storage, which grows with content.
    ```
 
    If you build the images yourself, build and push them first
-   ([First deployment](#first-deployment)). `build --pull` picks up base-image
-   security fixes, so rebuild and roll out at least monthly even without a
-   release.
+   ([First deployment](#first-deployment)). Base-image security fixes arrive
+   as new digests in the Dockerfiles, so at least monthly, even without a
+   release, copy the current digests from `master`'s, rebuild, and roll out.
 4. Watch the logs (`kubectl -n crisp logs -f deployment/crisp-server`) for the
    migration and `platform endorsement key ready`, and check that the
    `usr_id` in `server-info` is unchanged.
