@@ -11,12 +11,8 @@
 //!
 //! The moderation tables — `reports`, `takedowns`, `suspensions`, and
 //! `moderation_actions` — live in `db/moderation.rs`, and the `revocations`
-//! a takedown writes in `db/revocations.rs`. The migration adding the
-//! `recipes_index` ingredient facet lives in `db/ingredients.rs`, and the
-//! `ingredient_suggestions` triage queue in `db/suggestions.rs`, the
-//! shared `rate_limits` counters in `db/rate_limits.rs`, the OpenID Connect
-//! sign-in tables in `db/oidc.rs`, the agent devices in `db/devices.rs`, and
-//! the order bundles were stored in, in `db/bundle_order.rs`.
+//! a takedown writes in `db/revocations.rs`. Each other module of `db/` holds
+//! one migration and says what it adds.
 //!
 //! [`migrate`] applies the migrations under an advisory lock, so replicas
 //! starting together never race on the schema (`db/migrate.rs`).
@@ -29,6 +25,7 @@ mod moderation;
 mod oidc;
 mod rate_limits;
 mod revocations;
+mod sign_ins;
 mod suggestions;
 
 pub use migrate::{LOCK_RETRY, MIGRATION_LOCK, MigrateError, MigrationReport, migrate};
@@ -257,6 +254,7 @@ mod migration {
                 Box::new(super::oidc::Oidc),
                 Box::new(super::devices::Devices),
                 Box::new(super::bundle_order::BundleOrder),
+                Box::new(super::sign_ins::SignIns),
             ]
         }
     }

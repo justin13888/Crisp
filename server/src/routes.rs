@@ -129,6 +129,7 @@ pub fn router(
         moderation::reports::resolve_report,
         moderation::takedowns::take_down,
         moderation::takedowns::lift_takedown,
+        moderation::accounts::list_accounts,
         moderation::accounts::suspend,
         moderation::accounts::unsuspend,
         ingredients::suggestions::file_suggestion,

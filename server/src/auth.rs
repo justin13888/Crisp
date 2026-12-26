@@ -150,6 +150,15 @@ operation_error! {
     pub enum LoginError { BadRequest, Unauthorized, AccountSuspended, OidcRequired, TooManyRequests } throttled
 }
 
+/// Records that `usr_id`'s owner signed in `at`, for the administrators'
+/// account list. A failure is logged and the sign-in stands: its session is
+/// already issued, and the time only informs.
+async fn signed_in(storage: &Store, usr_id: &str, at: i64) {
+    if let Err(error) = storage.record_sign_in(usr_id, at).await {
+        tracing::warn!(%usr_id, at, %error, "the sign-in time was not recorded");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Handlers
 // ---------------------------------------------------------------------------
@@ -316,6 +325,7 @@ pub async fn login(
         expires_at: Set(expires_at),
     };
     storage.create_session(model).await?;
+    signed_in(&storage, &account.usr_id, now).await;
     tracing::info!(usr_id = %account.usr_id, expires_at, "login succeeded");
 
     Ok(Json(LoginResponse {

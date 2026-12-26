@@ -177,6 +177,12 @@ const ADMIN_CALLS: &[AdminCall] = &[
         body: None,
     },
     AdminCall {
+        method: "get",
+        template: "/api/v1/admin/accounts",
+        path: "/api/v1/admin/accounts",
+        body: None,
+    },
+    AdminCall {
         method: "post",
         template: "/api/v1/admin/accounts/{usr_id}/suspend",
         path: "/api/v1/admin/accounts/usr1guard/suspend",

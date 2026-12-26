@@ -2,7 +2,7 @@
 //! `CRISP_TEST_DATABASE_URL` like `tests/postgres.rs`: replicas starting
 //! together against one empty database all succeed and apply the schema
 //! once, and a lock held past the timeout fails the start instead of
-//! hanging.
+//! hanging; and what the `sign_ins` migration reads from older sessions.
 //!
 //! Each test creates its own database (advisory locks are per database), so
 //! it neither sees nor disturbs the shared test schema.
@@ -178,5 +178,44 @@ async fn a_held_lock_fails_the_start_after_the_timeout() {
     assert_eq!(tables, 0);
     db.close().await.unwrap();
     holder.close().await.unwrap();
+    scratch.drop_now().await;
+}
+
+#[tokio::test]
+async fn stored_sessions_tell_when_their_owners_last_signed_in() {
+    let Some(scratch) = Scratch::create("stored_sessions_tell").await else {
+        return;
+    };
+    let db = scratch.connect().await;
+    let earlier = Migrator::migrations().into_iter();
+    let earlier = earlier.take_while(|m| m.name() != "m20261226_000012_sign_ins");
+    let earlier = u32::try_from(earlier.count()).unwrap();
+    Migrator::up(&db, Some(earlier)).await.unwrap();
+    db.execute_unprepared(
+        "INSERT INTO accounts SELECT u, u, u, '', '', '', 1 \
+             FROM unnest(ARRAY['ada', 'bob', 'eve']) u;
+         INSERT INTO devices VALUES ('ada', 'd', 'laptop', 1, NULL), ('bob', 'd', 'desk', 1, NULL);
+         INSERT INTO sessions VALUES \
+             ('a1', 'ada', 10, 99), ('a2', 'ada', 20, 99), ('a3', 'ada', 30, 99), \
+             ('b1', 'bob', 40, 99);
+         INSERT INTO device_sessions VALUES ('a3', 'ada', 'd'), ('b1', 'bob', 'd');",
+    )
+    .await
+    .unwrap();
+
+    Migrator::up(&db, None).await.unwrap();
+    let rows = db
+        .query_all_raw(statement("SELECT usr_id, signed_in_at FROM sign_ins"))
+        .await
+        .unwrap();
+    let rows: Vec<(String, i64)> = (rows.iter())
+        .map(|row| {
+            let at = row.try_get("", "signed_in_at").unwrap();
+            (row.try_get("", "usr_id").unwrap(), at)
+        })
+        .collect();
+    // Only an agent signed in as bob, and nobody as eve.
+    assert_eq!(rows, [("ada".to_owned(), 20)]);
+    db.close().await.unwrap();
     scratch.drop_now().await;
 }

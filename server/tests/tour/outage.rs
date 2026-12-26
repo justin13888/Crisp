@@ -15,11 +15,11 @@ use crisp_server::error::code;
 use crisp_server::quota::{Quota, Usage};
 use crisp_server::state::App;
 use crisp_server::storage::{
-    BundleInsertError, Device, DeviceRequest, DeviceSession, DeviceStore, FileReport,
-    FileSuggestion, InsertError, Lift, LinkError, LinkedSession, Moderation, NewCode, NewLogin,
-    NewLogout, NewReport, NewSuggestion, NewSuspension, NewTakedown, OidcStore, ProviderSession,
-    PurgeCounts, Resolve, ResolveSuggestion, SearchQuery, SignInCode, StartedLogin, Storage,
-    Suggestions, Suspend, TakeDown, Unpublish, Validity,
+    AccountDirectory, BundleInsertError, Device, DeviceRequest, DeviceSession, DeviceStore,
+    FileReport, FileSuggestion, InsertError, Lift, LinkError, LinkedSession, ListedAccount,
+    Moderation, NewCode, NewLogin, NewLogout, NewReport, NewSuggestion, NewSuspension, NewTakedown,
+    OidcStore, ProviderSession, PurgeCounts, Resolve, ResolveSuggestion, SearchQuery, SignInCode,
+    StartedLogin, Storage, Suggestions, Suspend, TakeDown, Unpublish, Validity,
 };
 use kynos::http::StatusCode;
 use kynos::test::{Coverage, TestClient, TestResponse};
@@ -144,6 +144,16 @@ impl OidcStore for DownStorage {
         Err(down())
     }
     async fn record_logout(&self, _: NewLogout) -> Result<Option<u64>, DbErr> {
+        Err(down())
+    }
+}
+
+#[async_trait]
+impl AccountDirectory for DownStorage {
+    async fn record_sign_in(&self, _: &str, _: i64) -> Result<(), DbErr> {
+        Err(down())
+    }
+    async fn accounts(&self, _: u64, _: u64) -> Result<Vec<ListedAccount>, DbErr> {
         Err(down())
     }
 }
@@ -345,6 +355,7 @@ pub async fn probes_and_outages(coverage: &Coverage) {
         assert_unavailable(&c.delete(path).bearer(token).send().await);
     }
     for path in [
+        "/api/v1/admin/accounts",
         "/api/v1/admin/reports",
         "/api/v1/admin/ingredients/suggestions",
         "/api/v1/admin/ingredients/suggestions/export",

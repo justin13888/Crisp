@@ -315,6 +315,22 @@ async fn suspension(
     user: &str,
     publisher: &SecretKeySet,
 ) {
+    get(h, admin, "/admin/accounts")
+        .await
+        .assert_status(StatusCode::OK);
+    get(h, user, "/admin/accounts")
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+    get(h, "not-a-token", "/admin/accounts")
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    get(h, admin, "/admin/accounts?limit=0")
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    storage.inject("accounts", Fault::Db);
+    assert_internal(&get(h, admin, "/admin/accounts").await);
+    storage.heal();
+
     let usr_id = publisher.user_id().unwrap().0;
     let suspend = format!("/admin/accounts/{usr_id}/suspend");
     let unsuspend = format!("/admin/accounts/{usr_id}/unsuspend");

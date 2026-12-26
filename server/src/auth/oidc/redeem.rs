@@ -12,7 +12,9 @@ use sha2::{Digest, Sha256};
 
 use super::options;
 use crate::auth::handshake::{key_login, verified_account};
-use crate::auth::{LoginError, LoginRequest, LoginResponse, RegisterError, RegisterResponse};
+use crate::auth::{
+    LoginError, LoginRequest, LoginResponse, RegisterError, RegisterResponse, signed_in,
+};
 use crate::db::session;
 use crate::error::{Conflict, Forbidden, OidcRequired};
 use crate::limits::{Operation, Throttle, client_key};
@@ -188,6 +190,7 @@ pub async fn oidc_login(
             return Err(Forbidden::new(detail).into());
         }
     }
+    signed_in(&storage, &usr_id, now).await;
     tracing::info!(%usr_id, expires_at, "oidc login succeeded");
     Ok(Json(LoginResponse {
         usr_id,

@@ -1,5 +1,6 @@
-//! Suspension (`docs/public-server-policy.md` §4.4): an administrator blocks
-//! an account's key.
+//! The accounts of the server, listed for its administrators, and suspension
+//! (`docs/public-server-policy.md` §4.4): an administrator blocks an
+//! account's key.
 //!
 //! A suspended account's sessions and login challenges are deleted at
 //! suspension, its agent devices' included, it cannot sign in (403
@@ -12,11 +13,89 @@ use serde::{Deserialize, Serialize};
 
 use super::{Category, log_action};
 use crate::auth::{AccountPath, AdminSession};
-use crate::error::{Conflict, NotFound};
+use crate::error::{Conflict, Internal, NotFound};
 use crate::operation_error;
+use crate::search::{DEFAULT_LIMIT, MAX_LIMIT};
 use crate::state::Store;
-use crate::storage::{NewSuspension, Suspend};
+use crate::storage::{ListedAccount, NewSuspension, Suspend};
 use crate::util::now_epoch;
+
+/// The user of the server's sign-in provider an account is linked to.
+#[derive(Debug, Clone, PartialEq, Eq, Schema, Serialize, Deserialize)]
+pub struct AccountLogin {
+    /// The provider's issuer URL.
+    pub issuer: String,
+    /// The user's id there (`sub`).
+    pub subject: String,
+}
+
+/// That an account is suspended.
+#[derive(Debug, Clone, PartialEq, Eq, Schema, Serialize, Deserialize)]
+pub struct AccountSuspension {
+    /// Why.
+    pub reason: Category,
+    /// Since when (epoch seconds).
+    pub since: i64,
+}
+
+/// An account, as administrators see it.
+#[derive(Debug, Clone, PartialEq, Eq, Schema, Serialize, Deserialize)]
+pub struct AccountSummary {
+    /// The `usr…` account id.
+    pub usr_id: String,
+    /// Its username.
+    pub username: String,
+    /// When its owner last signed in (epoch seconds), or `null` when no
+    /// sign-in is on record. An agent device's own sign-ins do not count.
+    pub last_sign_in_at: Option<i64>,
+    /// The provider user it is linked to, if any. Accounts with the same one
+    /// belong to one person, and each needs suspending.
+    pub login: Option<AccountLogin>,
+    /// Its suspension, if it is suspended.
+    pub suspension: Option<AccountSuspension>,
+}
+
+impl TryFrom<ListedAccount> for AccountSummary {
+    type Error = Internal;
+
+    fn try_from(account: ListedAccount) -> Result<Self, Internal> {
+        let suspension = match account.suspension {
+            Some(suspended) => Some(AccountSuspension {
+                reason: Category::stored(&suspended.reason)?,
+                since: suspended.since,
+            }),
+            None => None,
+        };
+        Ok(Self {
+            usr_id: account.usr_id,
+            username: account.username,
+            last_sign_in_at: account.signed_in_at,
+            login: account.login.map(|login| AccountLogin {
+                issuer: login.issuer,
+                subject: login.sub,
+            }),
+            suspension,
+        })
+    }
+}
+
+/// The `GET /admin/accounts` response body.
+#[derive(Debug, Schema, Serialize, Deserialize)]
+pub struct AccountList {
+    /// The accounts by username, except that those linked to one provider
+    /// user stand together, at the first of their usernames.
+    pub accounts: Vec<AccountSummary>,
+}
+
+/// The pagination of `GET /admin/accounts`.
+#[derive(Debug, Default, Schema, QueryParams)]
+pub struct AccountQuery {
+    /// How many accounts to return (default 50).
+    #[schema(minimum = 1, maximum = MAX_LIMIT)]
+    pub limit: Option<u64>,
+    /// How many accounts to skip (default 0).
+    pub offset: Option<u64>,
+}
 
 /// The `POST /admin/accounts/{usr_id}/suspend` request body.
 #[derive(Debug, Schema, Serialize, Deserialize)]
@@ -42,6 +121,11 @@ pub struct SuspensionView {
 }
 
 operation_error! {
+    /// What `GET /admin/accounts` can fail with.
+    pub enum ListAccountsError {}
+}
+
+operation_error! {
     /// What `POST /admin/accounts/{usr_id}/suspend` can fail with.
     pub enum SuspendError { NotFound, Conflict }
 }
@@ -49,6 +133,35 @@ operation_error! {
 operation_error! {
     /// What `POST /admin/accounts/{usr_id}/unsuspend` can fail with.
     pub enum UnsuspendError { NotFound }
+}
+
+/// Lists the server's accounts for administrators, with when each last signed
+/// in and whether it is suspended.
+///
+/// A suspension whose account was deleted is not listed.
+#[kynos::get("/admin/accounts")]
+#[tracing::instrument(level = "debug", skip_all)]
+pub async fn list_accounts(
+    admin: AdminSession,
+    Inject(storage): Inject<Store>,
+    Query(query): Query<AccountQuery>,
+) -> Result<Json<AccountList>, ListAccountsError> {
+    let caller = admin.into_inner();
+    let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
+    let offset = query.offset.unwrap_or(0);
+    let rows = storage.accounts(limit, offset).await?;
+    tracing::info!(
+        actor = %caller.account.usr_id,
+        limit,
+        offset,
+        rows = rows.len(),
+        "listed accounts"
+    );
+    let accounts = rows
+        .into_iter()
+        .map(AccountSummary::try_from)
+        .collect::<Result<_, _>>()?;
+    Ok(Json(AccountList { accounts }))
 }
 
 /// Suspends an account, ends its sessions, and, with `take_down_all`, takes
