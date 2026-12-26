@@ -93,9 +93,11 @@ jobs:
         with:
           name: vibe-check-coverage-report
           path: ${{ steps.vibe-check.outputs.coverage-lcov }}
+      # Playwright's traces of failed tests; its `github` reporter writes no
+      # playwright-report.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: vibe-check-playwright-report
-          path: client/playwright-report
+          name: vibe-check-playwright-traces
+          path: client/test-results
           if-no-files-found: ignore
