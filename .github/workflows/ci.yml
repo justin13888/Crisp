@@ -124,11 +124,19 @@ jobs:
       - name: Test
         run: cargo test -p crisp-server --test 'postgres*' --test boot
 
-  mutants:
-    name: Mutation testing (changed Rust)
+  # Each shard tests its own share of the mutants, so a large change finishes
+  # within the limit. `mutants` below is the one result for all of them.
+  mutants-shard:
+    name: Rust mutants (shard ${{ matrix.shard }})
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      # Let every shard report its survivors.
+      fail-fast: false
+      matrix:
+        # Counted from 0, as cargo-mutants does.
+        shard: [0, 1, 2, 3, 4, 5]
     services:
       postgres:
         image: postgres:17-alpine
@@ -151,12 +159,12 @@ jobs:
       - uses: taiki-e/install-action@just
       - uses: taiki-e/install-action@cargo-mutants
       - name: Mutants in the diff
-        run: just mutants "origin/${{ github.base_ref }}"
+        run: just mutants "origin/${{ github.base_ref }}" --shard "${{ matrix.shard }}/${{ strategy.job-total }}"
       - name: Report what was covered
         if: always()
         run: |
           {
-            echo "## Mutation testing"
+            echo "## Mutation testing (Rust, shard ${{ matrix.shard }})"
             if [ ! -d mutants.out ]; then
               echo "No Rust changes in this pull request: nothing was mutated."
               exit 0
@@ -177,9 +185,25 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mutants-out
+          name: mutants-out-${{ matrix.shard }}
           path: mutants.out
           if-no-files-found: ignore
+
+  mutants:
+    name: Mutation testing (changed Rust)
+    # Without always(), a failed shard would skip this job, and a skipped
+    # check counts as passed.
+    if: always() && github.event_name == 'pull_request'
+    needs: mutants-shard
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Every shard passed
+        env:
+          RESULT: ${{ needs.mutants-shard.result }}
+        run: |
+          echo "Shards: $RESULT"
+          [ "$RESULT" = success ]
 
   wasm:
     name: Client engine (crisp-wasm)
