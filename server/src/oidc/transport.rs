@@ -163,6 +163,15 @@ mod tests {
         assert_eq!(response.body(), b"hi");
     }
 
+    #[test]
+    fn an_error_is_described_with_its_causes() {
+        #[derive(Debug, thiserror::Error)]
+        #[error("outer")]
+        struct Outer(#[source] TransportError);
+        let error = Outer(TransportError::Unhealthy(502));
+        assert_eq!(chain(&error), "outer: the provider answered 502");
+    }
+
     #[tokio::test]
     async fn an_oversized_body_is_refused() {
         let mut answer = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();

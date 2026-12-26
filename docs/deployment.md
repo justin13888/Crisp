@@ -171,9 +171,9 @@ component mounts the URL the operator writes instead, and has the server
 require TLS.
 
 The keys that are not always there, `CRISP_OIDC_CLIENT_SECRET`,
-`CRISP_OIDC_CLIENT_KEY`, and `CRISP_PLATFORM_RETIRED_SEEDS`, may be left out: the base puts an empty file
-where the Secret has none. The Secret itself must exist, or the pods wait in
-`ContainerCreating`.
+`CRISP_OIDC_CLIENT_KEY`, and `CRISP_PLATFORM_RETIRED_SEEDS`, may be left out:
+the base puts an empty file where the Secret has none. The Secret itself must
+exist, or the pods wait in `ContainerCreating`.
 
 Restrict `get`/`list` on Secrets in the namespace to the operators who can
 deploy (anyone who can read the Secret, or exec into the pod, holds the
@@ -200,8 +200,8 @@ A **public** server sets `CRISP_READ_ACCESS=public`, and these three as well
 
 To let anyone register there, also remove the three `CRISP_OIDC_*` values, by
 setting each to nothing (`CRISP_OIDC_ISSUER=`), and leave the client secret
-or key out of the Secret. `just manifests-check` reports both changes on an overlay
-of yours, because it holds every overlay to being private.
+or key out of the Secret. `just manifests-check` reports both changes on an
+overlay of yours, because it holds every overlay to being private.
 
 Notes:
 
@@ -315,8 +315,9 @@ the redirect URL must be listed in `CRISP_ALLOWED_ORIGINS`: a sign-in returns
 the browser only to one of those.
 
 The pod must reach the provider over HTTPS for discovery, its keys, the code
-exchange, and pushed requests where it has a client key, and the provider must reach the logout URL through the
-ingress. Allow both where a NetworkPolicy or firewall is in the way.
+exchange, and pushed requests where it has a client key. The provider must
+reach the logout URL through the ingress. Allow both where a NetworkPolicy or
+firewall is in the way.
 
 What to expect:
 

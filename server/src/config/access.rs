@@ -160,9 +160,9 @@ pub(super) fn oidc(set: &impl Fn(&str) -> Option<String>) -> eyre::Result<Option
     else {
         // Half a configuration would leave registration open to anyone.
         return Err(eyre!(
-            "OIDC needs all of {} to be set, and one of {}",
+            "OIDC needs all of {} to be set, and either {}",
             REQUIRED.join(", "),
-            CREDENTIALS.join(" and ")
+            CREDENTIALS.join(" or ")
         ));
     };
     secure_url("CRISP_OIDC_ISSUER", &issuer)?;
