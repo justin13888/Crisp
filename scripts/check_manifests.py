@@ -169,7 +169,7 @@ def _holds_secret(name: str, value: str) -> bool:
     # Secret may leave out.
     if not value or name.endswith("_FILE"):
         return False
-    return re.search(r"SECRET|SEED|PASSWORD|DATABASE_URL", name) is not None
+    return re.search(r"SECRET|SEED|PASSWORD|DATABASE_URL|CLIENT_KEY", name) is not None
 
 
 def _privacy_violations(resources: Sequence[Resource]) -> Iterator[str]:

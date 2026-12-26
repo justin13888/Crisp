@@ -313,13 +313,14 @@ mod tests {
     use openidconnect::{ClientId, ClientSecret, IssuerUrl, RedirectUrl};
 
     use super::*;
+    use crate::config::ClientAuth;
 
     #[test]
     fn a_login_returns_only_to_the_web_app() {
         let oidc = OidcOptions {
             issuer: IssuerUrl::new("https://id.example".into()).unwrap(),
             client_id: ClientId::new("crisp".into()),
-            client_secret: ClientSecret::new("s".into()),
+            client_auth: ClientAuth::Secret(ClientSecret::new("s".into())),
             redirect_url: RedirectUrl::new(
                 "https://crisp.example/api/v1/auth/oidc/callback".into(),
             )

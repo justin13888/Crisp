@@ -33,6 +33,7 @@ PostgreSQL is reachable only from the cluster.
 | Platform endorsement key (`CRISP_PLATFORM_SEED_FILE`) | Signs every endorsement and every key-set and revocation-list signature; its `usr…` id is the login audience. Whoever holds it speaks as the server. |
 | Account sessions | A bearer token publishes, unpublishes, and deletes as its account. |
 | OpenID Connect client secret (`CRISP_OIDC_CLIENT_SECRET_FILE`) | Lets its holder redeem this server's authorization codes at the provider, though not without the PKCE verifier only the server has. |
+| OpenID Connect client key (`CRISP_OIDC_CLIENT_KEY_FILE`), in place of that secret | The same, for its holder. Unlike the secret it is never sent: the provider holds only the public half. |
 | Identity keys | A cook's seed signs their recipes and logins. It never reaches the server; the client stores it wrapped in a key file (spec §8.6). |
 | Agent device keys | With the identity key, one signs an agent in to a private server. It stays on the agent's machine in a file only its user can read. |
 | Stored bundles and the index | What the server is for; also what quotas bound and backups protect. |
@@ -102,7 +103,9 @@ These apply where `CRISP_OIDC_ISSUER` or `CRISP_READ_ACCESS=accounts` is set
 | A stolen key file, or a stolen provider password, signs in | A session needs both: the provider's login and the key's signature over a fresh challenge. The key-only routes are refused 403 `oidc_required`. |
 | A forged or substituted ID token | Signature, `iss`, `aud`, `azp`, `exp`, `iat`, and `nonce` are checked. Algorithms are an allowlist (Ed25519, ES256, PS256, RS256, ML-DSA-65); `none` and every HMAC are refused, and a key verifies only its own algorithm. |
 | A stolen authorization code | The server is a confidential client and uses PKCE (S256); the login's `state` is consumed before the code is sent, so a callback works once. |
-| A mix-up: another provider's answer is passed off as this one's | A callback whose `iss` names another issuer is refused before its code is sent. One without `iss` is refused too where the provider's discovery document sets `authorization_response_iss_parameter_supported` (RFC 9207). |
+| A login's parameters are read or changed in the browser | With a client key they are pushed to the provider over an authenticated request (PAR), and the browser carries only a reference. Without one, `state`, `nonce`, and PKCE catch a change, but the parameters are visible in the URL. |
+| A client assertion is captured and replayed | It names the provider as its only audience, carries a fresh `jti`, and expires after a minute. The code exchange also carries a DPoP proof by a key made for that login, and Crisp keeps no token. |
+| A mix-up: another provider's answer is passed off as this one's | A callback whose `iss` names another issuer is refused before its code is sent. One without `iss` is refused too where the provider's discovery document sets `authorization_response_iss_parameter_supported` (RFC 9207), and always where the server has a client key. |
 | Login cross-site request forgery: a victim finishes the attacker's login | The one-time code the web app receives is good only with a verifier the server gave to the browser that began that login, and only together with the key's signature. |
 | The one-time code leaks | It is in the URL fragment, which is sent to no server, is removed from the address bar on arrival, works once, and expires in five minutes. The provider's own tokens never leave the server. |
 | The callback as an open redirect | It returns only to the page named at the start, which must be on the redirect URL's origin or in `CRISP_ALLOWED_ORIGINS`. |

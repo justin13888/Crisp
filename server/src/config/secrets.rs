@@ -9,11 +9,12 @@ use std::path::Path;
 use eyre::{Context, eyre};
 
 /// Every variable that also has a `_FILE` form.
-const SECRETS: [&str; 4] = [
+const SECRETS: [&str; 5] = [
     "CRISP_DATABASE_URL",
     "CRISP_PLATFORM_SEED",
     "CRISP_PLATFORM_RETIRED_SEEDS",
     "CRISP_OIDC_CLIENT_SECRET",
+    "CRISP_OIDC_CLIENT_KEY",
 ];
 
 /// Reads, through `read`, the secrets whose `_FILE` variable is set, by the
@@ -135,6 +136,7 @@ mod tests {
             ("CRISP_PLATFORM_SEED", SEED),
             ("CRISP_PLATFORM_RETIRED_SEEDS_FILE", empty),
             ("CRISP_OIDC_CLIENT_SECRET_FILE", empty),
+            ("CRISP_OIDC_CLIENT_KEY_FILE", empty),
         ])
         .unwrap();
         assert!(config.platform_retired.is_empty());

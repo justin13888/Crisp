@@ -23,7 +23,7 @@ mod quota;
 mod secrets;
 
 pub use access::{
-    DEFAULT_DEVICE_APPROVAL_TTL_SECS, DEFAULT_DEVICE_SESSION_TTL_SECS,
+    ClientAuth, DEFAULT_DEVICE_APPROVAL_TTL_SECS, DEFAULT_DEVICE_SESSION_TTL_SECS,
     DEFAULT_OIDC_SESSION_TTL_SECS, OidcOptions, ReadAccess,
 };
 pub use database::{
@@ -113,8 +113,8 @@ impl Config {
     /// Loads configuration through `lookup`, which maps a variable name to
     /// its value (if set). `CRISP_DATABASE_URL` and `CRISP_PLATFORM_SEED` are
     /// required; every other setting has a documented default. Those two,
-    /// `CRISP_PLATFORM_RETIRED_SEEDS`, and `CRISP_OIDC_CLIENT_SECRET` are read
-    /// from the file that the same name with `_FILE` holds the path of, if set.
+    /// `CRISP_PLATFORM_RETIRED_SEEDS`, `CRISP_OIDC_CLIENT_SECRET`, and
+    /// `CRISP_OIDC_CLIENT_KEY` are read from the file that the same name with `_FILE` holds the path of, if set.
     ///
     /// # Errors
     ///

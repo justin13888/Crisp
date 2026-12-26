@@ -129,6 +129,7 @@ files, and the rest is in a ConfigMap. The full variable list is in the
 | `CRISP_PLATFORM_SEED_FILE` | `CRISP_PLATFORM_SEED` |
 | `CRISP_PLATFORM_RETIRED_SEEDS_FILE` | `CRISP_PLATFORM_RETIRED_SEEDS` |
 | `CRISP_OIDC_CLIENT_SECRET_FILE` | `CRISP_OIDC_CLIENT_SECRET` |
+| `CRISP_OIDC_CLIENT_KEY_FILE` | `CRISP_OIDC_CLIENT_KEY` |
 
 Use the files on any deployment. A process's environment is readable in
 `/proc/<pid>/environ` by anything running as the same user, is inherited by
@@ -137,7 +138,7 @@ server reads each file once, at startup, and ignores one trailing newline. An
 empty file counts as unset. It refuses to start when both forms of a secret are
 set, or when a file it is given cannot be read.
 
-[`deploy/base`](../deploy/base/server.yaml) sets all four and mounts the Secret
+[`deploy/base`](../deploy/base/server.yaml) sets all five and mounts the Secret
 read-only at `/run/secrets/crisp`. The keys below keep the variables' names,
 and each becomes the file of that name.
 
@@ -147,6 +148,7 @@ and each becomes the file of that name.
 | --- | --- |
 | `CRISP_PLATFORM_SEED` | always |
 | `CRISP_OIDC_CLIENT_SECRET` | on a [private server](#private-servers), which `deploy/` is unless you change it |
+| `CRISP_OIDC_CLIENT_KEY` | instead of the client secret, for a provider that [enforces FAPI 2.0](#signing-in-with-a-client-key) |
 | `CRISP_DATABASE_URL` | unless the `cloudnative-pg` component supplies the database |
 | `CRISP_PLATFORM_RETIRED_SEEDS` | during a [rotation](#rotation-policy) |
 
@@ -168,10 +170,10 @@ Press Enter at the last prompt when CloudNativePG runs the database. Its
 component mounts the URL the operator writes instead, and has the server
 require TLS.
 
-The two keys that are not always there, `CRISP_OIDC_CLIENT_SECRET` and
-`CRISP_PLATFORM_RETIRED_SEEDS`, may be left out: the base puts an empty file
-where the Secret has none. The Secret itself must exist, or the pods wait in
-`ContainerCreating`.
+The keys that are not always there, `CRISP_OIDC_CLIENT_SECRET`,
+`CRISP_OIDC_CLIENT_KEY`, and `CRISP_PLATFORM_RETIRED_SEEDS`, may be left out:
+the base puts an empty file where the Secret has none. The Secret itself must
+exist, or the pods wait in `ContainerCreating`.
 
 Restrict `get`/`list` on Secrets in the namespace to the operators who can
 deploy (anyone who can read the Secret, or exec into the pod, holds the
@@ -198,8 +200,8 @@ A **public** server sets `CRISP_READ_ACCESS=public`, and these three as well
 
 To let anyone register there, also remove the three `CRISP_OIDC_*` values, by
 setting each to nothing (`CRISP_OIDC_ISSUER=`), and leave the client secret
-out of the Secret. `just manifests-check` reports both changes on an overlay
-of yours, because it holds every overlay to being private.
+or key out of the Secret. `just manifests-check` reports both changes on an
+overlay of yours, because it holds every overlay to being private.
 
 Notes:
 
@@ -297,25 +299,25 @@ authorization code flow with PKCE, and give it:
 | --- | --- |
 | Redirect URL | `https://crisp.example.com/api/v1/auth/oidc/callback`, also in `CRISP_OIDC_REDIRECT_URL` |
 | Back-channel logout URL | `https://crisp.example.com/api/v1/auth/oidc/backchannel-logout` |
-| Client authentication | `client_secret_basic` or `client_secret_post` |
+| Client authentication | `client_secret_basic` or `client_secret_post`; or `private_key_jwt` with a [client key](#signing-in-with-a-client-key) |
 | ID and logout token signatures | RS256, PS256, ES256, EdDSA (Ed25519), or ML-DSA-65 (RFC 9964) |
 
-A provider that enforces FAPI 2.0 for this client is not supported yet: Crisp
-authenticates with a client secret and sends no pushed authorization request.
 Without back-channel logout at the provider, leave that URL out: a logout there
 then ends no Crisp session, and each lasts until it expires.
 
 For Zitadel, the [walkthrough](#a-private-server-step-by-step) has each step.
 Then set `CRISP_OIDC_ISSUER`, exactly as the provider's discovery document
 spells it, `CRISP_OIDC_CLIENT_ID`, and `CRISP_OIDC_REDIRECT_URL` in the
-ConfigMap and `CRISP_OIDC_CLIENT_SECRET` in the Secret. Both URLs must be
+ConfigMap and `CRISP_OIDC_CLIENT_SECRET` in the Secret, or
+`CRISP_OIDC_CLIENT_KEY` in its place. Both URLs must be
 `https`, except on a loopback address. A web client on another origin than
 the redirect URL must be listed in `CRISP_ALLOWED_ORIGINS`: a sign-in returns
 the browser only to one of those.
 
-The pod must reach the provider over HTTPS for discovery, its keys, and the
-code exchange, and the provider must reach the logout URL through the
-ingress. Allow both where a NetworkPolicy or firewall is in the way.
+The pod must reach the provider over HTTPS for discovery, its keys, the code
+exchange, and pushed requests where it has a client key. The provider must
+reach the logout URL through the ingress. Allow both where a NetworkPolicy or
+firewall is in the way.
 
 What to expect:
 
@@ -342,6 +344,49 @@ What to expect:
   through the provider for 30 days (`CRISP_DEVICE_APPROVAL_TTL_SECS`). To stop
   the agents of a user you removed from the provider sooner, suspend the
   account ([how](#removing-someone)), which needs an administrator.
+
+### Signing in with a client key
+
+A provider that enforces FAPI 2.0 takes no client secret. Give the server an
+Ed25519 key instead, and leave the secret unset; it refuses to start with both.
+
+1. Generate the key, and put it in the Secret as `CRISP_OIDC_CLIENT_KEY`:
+
+   ```bash
+   openssl genpkey -algorithm ed25519 -outform DER | base64 -w0
+   ```
+
+2. Register the public half at the provider, for `private_key_jwt`. The server
+   logs it as a JWK at startup, with its thumbprint, so start the server once
+   to read it:
+
+   ```bash
+   kubectl -n crisp logs deployment/crisp-server | grep 'register this public key'
+   ```
+
+The server then signs a one-minute assertion for each request instead of
+sending a secret, pushes the login's parameters to the provider so that the
+browser carries only a reference to them (PAR), proves possession of a
+throwaway key when it exchanges the code (DPoP), and refuses a callback that
+does not name the issuer (`iss`).
+
+The provider's discovery document must list:
+
+| Field | Value |
+| --- | --- |
+| `token_endpoint_auth_methods_supported` | `private_key_jwt` |
+| `token_endpoint_auth_signing_alg_values_supported` | `EdDSA` |
+| `dpop_signing_alg_values_supported` | `EdDSA` |
+| `pushed_authorization_request_endpoint` | the endpoint's URL |
+
+The server refuses to start where one is missing, and names it. If the provider
+is down at that moment the server starts anyway, and checks at the next sign-in
+instead. A provider that accepts only ES256 or PS256 from its clients does not
+work with a client key. Client authentication by TLS certificate and tokens
+bound to one are not supported.
+
+To replace the key, register the new one beside the old one, change the Secret,
+restart the server, and then remove the old one at the provider.
 
 ## A private server, step by step
 
