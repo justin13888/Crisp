@@ -125,6 +125,16 @@ class Violations(unittest.TestCase):
         container["env"] = [{"name": "K", "valueFrom": reference}]
         self.assert_only("has a secret in its environment")
 
+    def test_a_secret_written_into_the_environment_is_refused(self) -> None:
+        variable = {"name": "CRISP_PLATFORM_SEED", "value": "07"}
+        self.pod()["containers"][0]["env"] = [variable]
+        self.assert_only("has a secret in its environment")
+        variable["value"] = ""
+        self.assert_only()
+        variable["name"] = "CRISP_PLATFORM_SEED_FILE"
+        variable["value"] = "/run/secrets/crisp/CRISP_PLATFORM_SEED"
+        self.assert_only()
+
     def test_a_secret_is_mounted_read_only_over_its_defaults(self) -> None:
         sources = [{"configMap": {"name": "config"}}, {"secret": {"name": "crisp-server"}}]
         self.pod()["volumes"] = [{"name": "secrets", "projected": {"sources": sources}}]

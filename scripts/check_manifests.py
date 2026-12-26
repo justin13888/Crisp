@@ -163,17 +163,22 @@ def _hostnames(resources: Sequence[Resource]) -> Iterator[str]:
         yield from (listener["hostname"] for listener in gateway["spec"]["listeners"])
 
 
+def _holds_secret(name: str, value: str) -> bool:
+    """Whether a setting's own value is a secret, judged by its name."""
+    # A path is no secret, and an empty value is only the default for a key the
+    # Secret may leave out.
+    if not value or name.endswith("_FILE"):
+        return False
+    return re.search(r"SECRET|SEED|PASSWORD|DATABASE_URL", name) is not None
+
+
 def _privacy_violations(resources: Sequence[Resource]) -> Iterator[str]:
     settings: dict[str, str] = {}
     for config in _kind(resources, "ConfigMap"):
         data = config.get("data", {})
         settings.update(data)
         for name, value in data.items():
-            # A path is no secret, and an empty value is only the default for a
-            # key the Secret may leave out.
-            if not value or name.endswith("_FILE"):
-                continue
-            if re.search(r"SECRET|SEED|PASSWORD|DATABASE_URL", name):
+            if _holds_secret(name, value):
                 yield f"{name}: a secret in a ConfigMap"
     if settings.get("CRISP_READ_ACCESS") != "accounts":
         yield "CRISP_READ_ACCESS: anyone may read"
@@ -209,7 +214,9 @@ def _secret_violations(resources: Sequence[Resource]) -> Iterator[str]:
             label = f"{name}/{container['name']}"
             env = container.get("env", [])
             if any("secretRef" in source for source in container.get("envFrom", [])) or any(
-                "secretKeyRef" in variable.get("valueFrom", {}) for variable in env
+                "secretKeyRef" in variable.get("valueFrom", {})
+                or _holds_secret(variable["name"], variable.get("value", ""))
+                for variable in env
             ):
                 yield f"{label}: has a secret in its environment"
             for mount in container.get("volumeMounts", []):
