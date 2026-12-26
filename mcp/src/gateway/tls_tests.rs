@@ -321,6 +321,61 @@ async fn a_repeated_request_has_only_the_time_the_first_one_left() {
     assert!(elapsed < Duration::from_millis(2200), "{elapsed:?}");
 }
 
+/// Answers one request on a loopback port with 204; returns the port's
+/// address, and what will hold the request's method and body.
+fn receive() -> (
+    std::net::SocketAddr,
+    std::thread::JoinHandle<(String, Vec<u8>)>,
+) {
+    use std::io::{BufRead as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("binds");
+    let address = listener.local_addr().expect("address");
+    let received = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("accepts");
+        let mut stream = std::io::BufReader::new(stream);
+        let mut head = String::new();
+        while stream.read_line(&mut head).expect("reads") > 2 {}
+        let head = head.to_ascii_lowercase();
+        let length = head
+            .lines()
+            .find_map(|line| line.strip_prefix("content-length: "))
+            .map_or(0, |length| length.parse().expect("a length"));
+        let mut body = vec![0; length];
+        stream.read_exact(&mut body).expect("reads the body");
+        stream
+            .get_mut()
+            .write_all(b"HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n")
+            .expect("answers");
+        let method = head.split(' ').next().expect("a method").to_owned();
+        (method, body)
+    });
+    (address, received)
+}
+
+#[tokio::test]
+async fn a_refused_publish_is_sent_again_with_its_body() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (cert, key) = pair();
+    let refusing = Arc::new(Refusing {
+        alert: AlertDescription::CertificateExpired,
+        requests: Mutex::new(0),
+    });
+    // The certificate read again brings a real transport, to this server.
+    let backend = CertifiedBackend {
+        files: Some(files(dir.path(), &cert, &key)),
+        current: RwLock::new(refusing.clone()),
+    };
+    let (address, received) = receive();
+    let request = http::Request::post(format!("http://{address}/"))
+        .body(HttpBody::from("a signed recipe"))
+        .expect("a request");
+    let answer = backend.execute(request).await.expect("sent again");
+    assert_eq!(answer.status(), http::StatusCode::NO_CONTENT);
+    assert_eq!(*refusing.requests.lock().expect("lock"), 1);
+    let (method, body) = received.join().expect("a request");
+    assert_eq!((&*method, &*body), ("post", &b"a signed recipe"[..]));
+}
+
 #[test]
 fn a_refused_certificate_is_not_blamed_on_the_account() {
     let dir = tempfile::tempdir().expect("tempdir");
