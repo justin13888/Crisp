@@ -13,12 +13,16 @@ use crate::boundary::{encode_hex, failure, from_js, to_js};
 use crate::format::version_text;
 use crate::revocation::revocations_view;
 
+mod admin;
 mod devices;
 mod oidc;
 mod problem;
 mod suggestion;
 mod views;
 
+pub use admin::{
+    AccountLoginView, AccountSuspensionView, AccountView, SuspensionOutcome, SuspensionReason,
+};
 pub use devices::{DeviceView, WaitingDeviceView};
 pub use oidc::OidcLogin;
 use problem::server_failure;
