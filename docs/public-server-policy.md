@@ -193,8 +193,9 @@ format whose authoring happens on the client has no use for.
   (comma-separated, empty by default). An administrator signs in like any
   account; routes under `/admin` require a session whose account is listed.
   No account becomes an administrator through the API.
-- There is no administrator interface in the client at first; the operator
-  calls the `/admin` routes directly.
+- The web app lists, suspends, and unsuspends accounts under *Settings*
+  (§4.4), shown only to an administrator. For reports, takedowns, and
+  suggestions the operator calls the `/admin` routes directly.
 
 ### 4.2 Reports and notices
 
@@ -229,6 +230,10 @@ format whose authoring happens on the client has no use for.
 
 ### 4.4 Suspension
 
+- `GET /admin/accounts` lists the accounts: username, `usr...` id, last sign-in,
+  the provider user each is linked to, and its suspension. Accounts of one
+  provider user stand together, since each needs suspending. A suspension that
+  outlived its account is not listed; `unsuspend` still lifts it.
 - `POST /admin/accounts/{usr_id}/suspend` suspends an account with a reason,
   optionally taking down all its documents in the same action.
   `POST /admin/accounts/{usr_id}/unsuspend` reverses it.

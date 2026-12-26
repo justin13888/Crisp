@@ -465,39 +465,23 @@ on it: without one, their web session ends within 24 hours and their agents
 within 30 days of their last sign-in.
 
 To end both at once, suspend their account as well
-([policy](public-server-policy.md#44-suspension)). The web app has no page for
-this: an administrator (step 7) calls the server directly.
+([policy](public-server-policy.md#44-suspension)). As an administrator
+(step 7), open *Settings → Accounts* in the web app:
 
-1. Find the account's `usr_id`. Someone who linked several keys has one account
-   for each, and each needs suspending. With CloudNativePG:
+1. **Find the account.** Each one shows its username, its `usr1...` id, and its
+   last sign-in through the web app; "unknown" means that none is on record.
+   *Provider user* is the user's ID in Zitadel.
+   Someone who linked several keys has one account for each; those stand
+   together, and each needs suspending.
+2. **Suspend it.** Choose the reason, and whether to take their published
+   recipes down too, which otherwise stay. The answer counts the sessions it
+   ended.
 
-   ```bash
-   kubectl -n crisp exec svc/crisp-db-rw -c postgres -- psql crisp -c \
-     'SELECT a.username, a.usr_id, i.sub FROM accounts a LEFT JOIN oidc_identities i USING (usr_id) ORDER BY i.sub'
-   ```
+**Unsuspend** reverses the suspension, but not the takedowns.
 
-   `sub` is the user's ID in Zitadel.
-
-2. Take the session token of your own signed-in web app: in the browser's
-   developer tools, open the network panel, browse recipes, and copy what
-   follows `Bearer ` in the `Authorization` header of a request to `/api/v1/`.
-   An agent's token does not work: a device is never an administrator.
-
-3. Suspend the account. `reason` is `copyright`, `illegal`, `spam`,
-   `harassment`, or `other`:
-
-   ```bash
-   read -rs token
-   curl -fsS https://crisp.example.com/api/v1/admin/accounts/usr1.../suspend \
-     -H @<(printf 'Authorization: Bearer %s\n' "$token") \
-     --json '{"reason": "other"}'
-   unset token
-   ```
-
-   The answer counts the sessions it ended. A `403` means that your account is
-   not in `CRISP_ADMIN_USR_IDS`. Their published recipes stay; add
-   `"take_down_all": true` to take those down too. `/unsuspend` in place of
-   `/suspend`, with no body, reverses the suspension, but not the takedowns.
+The section is missing when your account is not in `CRISP_ADMIN_USR_IDS`, and it
+never offers to suspend your own account. An agent cannot do any of this: a
+device is never an administrator.
 
 ## First deployment
 
