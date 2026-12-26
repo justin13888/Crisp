@@ -599,6 +599,30 @@ The image also carries a `HEALTHCHECK` against `GET /api/v1/health`, for
 running it locally with `podman run` or `docker run`; Kubernetes ignores it
 and uses the probes above.
 
+### Verifying a release
+
+The release workflow signs a provenance attestation for both images and for
+each `crisp-mcp` archive. Releases up to `0.1.0-rc.1` have none. With the
+[GitHub CLI](https://cli.github.com/) signed in, check that this repository
+built what you are about to run:
+
+```bash
+gh attestation verify oci://ghcr.io/justin13888/crisp-server:<version> -R justin13888/Crisp
+gh attestation verify oci://ghcr.io/justin13888/crisp-web:<version> -R justin13888/Crisp
+gh attestation verify crisp-mcp-x86_64-unknown-linux-gnu.tar.gz -R justin13888/Crisp
+```
+
+It fails for anything built elsewhere, your own builds included. A tag can
+move after you check it, so deploy the digest the command prints: in the
+overlay's `images`, `digest: sha256:…` in place of `newTag`.
+
+Each image also carries an SBOM, which lists the packages inside it:
+
+```bash
+docker buildx imagetools inspect ghcr.io/justin13888/crisp-server:<version> \
+  --format '{{ json .SBOM.SPDX }}'
+```
+
 ## Serving the web client
 
 `deploy/` runs the web client from the `crisp-web` image, on the server's own
