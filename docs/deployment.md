@@ -105,7 +105,8 @@ Each HTTP/1.1 connection carries one request at a time, so
 - An ingress controller (Traefik 3.5 or later for the component in `deploy/`)
   or a Gateway API implementation, with certificates (e.g. cert-manager with
   ACME), and a DNS name.
-- PostgreSQL 17, reachable from the `crisp` namespace, or the
+- PostgreSQL 17 or 18, the major versions the server is tested on, reachable
+  from the `crisp` namespace, or the
   [CloudNativePG](https://cloudnative-pg.io) operator and its
   [Barman Cloud plugin](https://cloudnative-pg.io/plugin-barman-cloud/) (which
   needs cert-manager), both in the `cnpg-system` namespace, to run one.
@@ -786,18 +787,19 @@ client, so run one in a throwaway pod in the namespace. This shell function,
 used by the backup and restore below, starts one that reads
 `CRISP_DATABASE_URL` from the Secret; Kubernetes expands `$(CRISP_DATABASE_URL)`
 inside the pod, so the password never reaches the command line or the pod's
-spec:
+spec. Set `image` to your database's major version, `postgres:17-alpine` or
+`postgres:18-alpine`:
 
 ```bash
-# crisp_pg PROGRAM [ARG...]: runs a PostgreSQL 17 client in the namespace
+# crisp_pg PROGRAM [ARG...]: runs a PostgreSQL client in the namespace
 # $CRISP_NS (default crisp), its standard input and output attached here.
 crisp_pg() {
-  local command
+  local command image=postgres:17-alpine   # the database's major version
   command=$(printf '"%s",' "$@"); command="[${command%,}]"
   kubectl -n "${CRISP_NS:-crisp}" run crisp-pg --rm -i --quiet --restart=Never \
-    --image=postgres:17-alpine --overrides='{"apiVersion":"v1","spec":{
+    --image="$image" --overrides='{"apiVersion":"v1","spec":{
       "securityContext":{"runAsNonRoot":true,"runAsUser":70,"seccompProfile":{"type":"RuntimeDefault"}},
-      "containers":[{"name":"crisp-pg","image":"postgres:17-alpine",
+      "containers":[{"name":"crisp-pg","image":"'"$image"'",
         "stdin":true,"stdinOnce":true,"command":'"$command"',
         "envFrom":[{"secretRef":{"name":"crisp-server"}}],
         "securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}'
@@ -807,7 +809,8 @@ crisp_pg() {
 ```bash
 #!/usr/bin/env bash
 # crisp-backup — run daily from a machine with access to the crisp namespace
-# and a PostgreSQL client of its own (for the pg_restore --list check).
+# and a PostgreSQL client of its own, of the same major version as crisp_pg's
+# (for the pg_restore --list check).
 set -euo pipefail
 source crisp-pg.sh            # the crisp_pg function above
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -1012,9 +1015,9 @@ with other servers ([ingredient-index.md](ingredient-index.md#6-suggestions-and-
 **PostgreSQL:** minor versions arrive through the managed provider's or the
 operator's maintenance. For a major version, follow its upgrade procedure, or
 back up, create a database on the new version, point `CRISP_DATABASE_URL` at
-it, and restore ([Database restore](#runbook-database-restore)). Move
-`crisp_pg`'s image to the new major at the same time: `pg_dump` must be at
-least the server's version.
+it, and restore ([Database restore](#runbook-database-restore)). Once
+the backup is taken, move `crisp_pg`'s image and the backup machine's client
+to the new major too: `pg_dump` refuses a server newer than itself.
 
 ## Runbooks
 
