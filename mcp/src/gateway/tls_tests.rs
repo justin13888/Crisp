@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::config::{Config, ServerConfig};
-use crate::gateway::HttpGateway;
+use crate::gateway::{Gateway as _, HttpGateway, Limits, SearchQuery};
 use crate::signer::Signer;
 
 /// A self-signed certificate and its key, in PEM.
@@ -282,6 +282,43 @@ async fn a_lost_connection_is_tried_again_only_when_that_changes_nothing() {
         assert_eq!(connections(http::Method::GET, files.clone()).await, 2);
         assert_eq!(connections(http::Method::POST, files).await, 1);
     }
+}
+
+#[tokio::test]
+async fn a_repeated_request_has_only_the_time_the_first_one_left() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("binds");
+    let address = listener.local_addr().expect("address");
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&accepted);
+    // The first connection is lost late; the ones after it never answer.
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for stream in listener.incoming() {
+            if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                std::thread::sleep(Duration::from_secs(1));
+            } else {
+                held.push(stream);
+            }
+        }
+    });
+    let config = ServerConfig {
+        url: format!("http://{address}"),
+        username: "me".into(),
+    };
+    let limits = Limits {
+        timeout: Duration::from_millis(1500),
+        ..Limits::default()
+    };
+    let gateway =
+        HttpGateway::with_limits(config, Arc::new(Signer::new(None)), limits).expect("gateway");
+    let started = Instant::now();
+    let error = gateway.search(SearchQuery::default()).await;
+    let elapsed = started.elapsed();
+    let error = error.expect_err("no answer").0;
+    assert!(error.contains("within the 1.5s request timeout"), "{error}");
+    assert_eq!(accepted.load(Ordering::SeqCst), 2);
+    // A clock started again would end at 2.5 seconds.
+    assert!(elapsed < Duration::from_millis(2200), "{elapsed:?}");
 }
 
 #[test]

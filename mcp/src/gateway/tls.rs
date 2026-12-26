@@ -6,12 +6,14 @@
 //! renewed short-lived one needs no restart. A refused handshake never
 //! carried its request to the application, so the request is sent once more.
 //! A connection lost before the server's reason could be read may be such a
-//! refusal; only a request that changes nothing is then sent again.
+//! refusal; only a request that changes nothing is then sent again. Either
+//! way the repeat has only the time the first attempt left it.
 
 use std::error::Error as StdError;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
 use rustls::AlertDescription;
 use rustls::pki_types::pem::{Error as PemError, PemObject as _};
@@ -185,6 +187,7 @@ impl CertifiedBackend {
 impl HttpBackend for CertifiedBackend {
     fn execute(&self, request: http::Request<HttpBody>) -> ExecuteFuture<'_> {
         Box::pin(async move {
+            let started = Instant::now();
             let (parts, body) = request.into_parts();
             let again = body
                 .try_clone()
@@ -225,11 +228,33 @@ impl HttpBackend for CertifiedBackend {
                 }
             };
             transport
-                .execute(again)
+                .execute(within(again, started.elapsed())?)
                 .await
                 .map_err(|error| self.explained(error))
         })
     }
+}
+
+/// `request` with `spent` taken off its total timeout, if it has one, so a
+/// repeat ends when the first attempt would have. `reqwest` starts the clock
+/// anew for each request it sends, and keeps the timeout in an extension only
+/// its own request type can read.
+fn within(
+    mut request: http::Request<HttpBody>,
+    spent: Duration,
+) -> Result<http::Request<HttpBody>, TransportError> {
+    let mut carrier = http::Request::new(reqwest::Body::default());
+    *carrier.uri_mut() = request.uri().clone();
+    *carrier.extensions_mut() = std::mem::take(request.extensions_mut());
+    let mut timed = reqwest::Request::try_from(carrier).map_err(TransportError::from_reqwest)?;
+    if let Some(timeout) = timed.timeout_mut() {
+        *timeout = timeout.saturating_sub(spent);
+        debug!(?timeout, "repeating the request in the time left");
+    }
+    let mut carrier =
+        http::Request::<reqwest::Body>::try_from(timed).map_err(TransportError::from_reqwest)?;
+    *request.extensions_mut() = std::mem::take(carrier.extensions_mut());
+    Ok(request)
 }
 
 /// A handshake the server refused over the client's certificate.
