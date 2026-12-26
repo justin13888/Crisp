@@ -37,6 +37,10 @@ pub enum Nonces {
     On,
     /// It gives one and takes none.
     Rejected,
+    /// It wants one and gives none.
+    Withheld,
+    /// It gives one and does not want it back.
+    Offered,
 }
 
 /// The strict provider's state.
@@ -186,8 +190,12 @@ impl Strict {
         if !self.first_use(&claims) {
             return refused("jti");
         }
-        let taken = self.nonces == Nonces::On && claims["nonce"] == NONCE;
-        if self.nonces != Nonces::Off && !taken {
+        let taken = match self.nonces {
+            Nonces::Off | Nonces::Offered => true,
+            Nonces::On => claims["nonce"] == NONCE,
+            Nonces::Rejected | Nonces::Withheld => false,
+        };
+        if !taken {
             return Err(refuse(400, "use_dpop_nonce", "nonce"));
         }
         self.proof_keys.push(header["jwk"].clone());
@@ -196,7 +204,7 @@ impl Strict {
 
     /// Adds the headers a strict provider answers with.
     pub fn answer(&self, response: http::response::Builder) -> http::response::Builder {
-        if self.nonces == Nonces::Off {
+        if matches!(self.nonces, Nonces::Off | Nonces::Withheld) {
             return response;
         }
         response.header("dpop-nonce", NONCE)

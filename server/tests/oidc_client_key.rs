@@ -71,16 +71,30 @@ async fn a_client_key_signs_a_user_in_through_a_strict_provider() {
 
 #[tokio::test]
 async fn a_wanted_nonce_is_sent_once() {
-    for (nonces, expected) in [
-        (Nonces::On, "oidc_code="),
-        (Nonces::Rejected, "oidc_error=failed"),
+    for (nonces, expected, requests) in [
+        (Nonces::On, "oidc_code=", 2),
+        (Nonces::Rejected, "oidc_error=failed", 2),
+        (Nonces::Withheld, "oidc_error=failed", 1),
     ] {
         let world = World::strict();
         world.provider.strictly(|strict| strict.nonces = nonces);
         let fragment = log_in(&world).await;
         assert!(fragment.starts_with(expected), "{nonces:?}: {fragment}");
-        assert_eq!(world.provider.count("/token"), 2, "{nonces:?}");
+        assert_eq!(world.provider.count("/token"), requests, "{nonces:?}");
     }
+}
+
+#[tokio::test]
+async fn a_refused_code_is_not_sent_again_even_where_a_nonce_came_with_the_refusal() {
+    let world = World::strict();
+    world
+        .provider
+        .strictly(|strict| strict.nonces = Nonces::Offered);
+    let url = world.start().await;
+    let mut query = approve(&world, &url);
+    query[1].1 = "another".to_owned();
+    assert_eq!(world.finish(&query).await, "oidc_error=failed");
+    assert_eq!(world.provider.count("/token"), 1);
 }
 
 #[tokio::test]
