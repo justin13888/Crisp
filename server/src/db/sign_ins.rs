@@ -34,16 +34,26 @@ mod migration {
         }
     }
 
-    /// The forward migration. The sessions still stored tell when their
-    /// owners signed in, except an agent device's, which signs in by itself.
+    /// The forward migration. Two records tell when an account's owner last
+    /// signed in, and the later one counts:
+    ///
+    /// - the sessions still stored, except an agent device's, which signs in
+    ///   by itself;
+    /// - `oidc_identities.signed_in_at`, which outlives the sessions. It is 0
+    ///   where no time is known, and covers the provider user, so accounts
+    ///   that share one start from the same time.
     const UP: &str = "
         CREATE TABLE sign_ins (
             usr_id        TEXT PRIMARY KEY REFERENCES accounts(usr_id) ON DELETE CASCADE,
             signed_in_at  BIGINT NOT NULL
         );
         INSERT INTO sign_ins (usr_id, signed_in_at)
-            SELECT usr_id, MAX(created_at) FROM sessions
-            WHERE token NOT IN (SELECT token FROM device_sessions)
+            SELECT usr_id, MAX(at) FROM (
+                SELECT usr_id, created_at AS at FROM sessions
+                WHERE token NOT IN (SELECT token FROM device_sessions)
+                UNION ALL
+                SELECT usr_id, signed_in_at FROM oidc_identities WHERE signed_in_at > 0
+            ) known
             GROUP BY usr_id;
     ";
 
