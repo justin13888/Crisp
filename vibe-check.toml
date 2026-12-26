@@ -59,6 +59,12 @@ command = ["just", "file-size-test"]
 name = "file-size"
 command = ["just", "file-size"]
 
+# --- The Base images are pinned job ---
+
+[[repo.command]]
+name = "dockerfiles"
+command = ["just", "dockerfiles-check"]
+
 # --- The Kubernetes manifests job ---
 
 [[repo.command]]
@@ -70,6 +76,19 @@ command = ["just", "manifests-check"]
 [[repo.command]]
 name = "image-context"
 command = ["just", "image-context-check"]
+
+# --- The Server database tests (PostgreSQL 18) job ---
+#
+# rust.test runs these on PostgreSQL 17. A check has no environment of its own
+# in this file, so `env` points this one at the workflow's second database.
+# cargo expands the `*` itself.
+[[repo.command]]
+name = "postgres-18"
+command = [
+  "env", "CRISP_TEST_DATABASE_URL=postgresql://crisp:crisp@localhost:5433/crisp",
+  "cargo", "test", "-p", "crisp-server", "--test", "postgres*", "--test", "boot",
+]
+group = "cargo"
 
 # --- The Client engine job ---
 
