@@ -100,9 +100,10 @@ startup. An empty file, like an empty variable, counts as unset.
 | `CRISP_CHALLENGE_TTL_SECS` | | 5 minutes | Login challenge lifetime |
 | `CRISP_PURGE_INTERVAL_SECS` | | 10 minutes | How often expired sessions, challenges, provider logins, and device codes are purged |
 | `CRISP_READ_ACCESS` | | `public` | Who may browse, search, and download recipes and read account profiles: `public` for anyone, `accounts` for a signed-in account ([private servers](docs/deployment.md#private-servers)) |
-| `CRISP_OIDC_ISSUER` | | none | The OpenID Connect provider's issuer URL. Set with the next three, it makes registering and signing in need a login there as well as the Crisp key ([private servers](docs/deployment.md#private-servers)) |
+| `CRISP_OIDC_ISSUER` | | none | The OpenID Connect provider's issuer URL. Set with the client id, the redirect URL, and a client secret or key, it makes registering and signing in need a login there as well as the Crisp key ([private servers](docs/deployment.md#private-servers)) |
 | `CRISP_OIDC_CLIENT_ID` | with the issuer | — | This server's client id at the provider |
-| `CRISP_OIDC_CLIENT_SECRET_FILE` or `CRISP_OIDC_CLIENT_SECRET` | with the issuer | — | Its client secret — keep it secret |
+| `CRISP_OIDC_CLIENT_SECRET_FILE` or `CRISP_OIDC_CLIENT_SECRET` | with the issuer, or the key | — | Its client secret — keep it secret |
+| `CRISP_OIDC_CLIENT_KEY_FILE` or `CRISP_OIDC_CLIENT_KEY` | with the issuer, instead of the secret | — | Its Ed25519 private key, PKCS#8 DER in base64 on one line, for a provider that enforces FAPI 2.0 ([how](docs/deployment.md#signing-in-with-a-client-key)) — keep it secret |
 | `CRISP_OIDC_REDIRECT_URL` | with the issuer | — | The server's public callback URL, ending in `/api/v1/auth/oidc/callback`, as registered at the provider |
 | `CRISP_OIDC_SESSION_TTL_SECS` | | 24 hours | Lifetime of a session signed in through the provider; replaces `CRISP_SESSION_TTL_SECS` there |
 | `CRISP_DEVICE_SESSION_TTL_SECS` | | 1 hour | Lifetime of a session an [approved agent device](docs/mcp.md#servers-that-sign-in-through-a-provider) signed in for; needs the issuer |

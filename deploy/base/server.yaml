@@ -43,6 +43,8 @@ spec:
               value: /run/secrets/crisp/CRISP_PLATFORM_RETIRED_SEEDS
             - name: CRISP_OIDC_CLIENT_SECRET_FILE
               value: /run/secrets/crisp/CRISP_OIDC_CLIENT_SECRET
+            - name: CRISP_OIDC_CLIENT_KEY_FILE
+              value: /run/secrets/crisp/CRISP_OIDC_CLIENT_KEY
           volumeMounts:
             - name: secrets
               mountPath: /run/secrets/crisp
