@@ -616,12 +616,26 @@ It fails for anything built elsewhere, your own builds included. A tag can
 move after you check it, so deploy the digest the command prints: in the
 overlay's `images`, `digest: sha256:…` in place of `newTag`.
 
-Each image also carries an SBOM, which lists the packages inside it:
+Each image also carries an SBOM, which lists its operating system packages:
 
 ```bash
 docker buildx imagetools inspect ghcr.io/justin13888/crisp-server:<version> \
   --format '{{ json .SBOM.SPDX }}'
 ```
+
+The SBOM does not list what is compiled into Crisp itself, so a package's
+absence from it does not mean the release is unaffected by an advisory. Look
+for a Rust crate in `Cargo.lock` (the server, `crisp-mcp`, and the web app's
+engine) and for an npm package in `client/bun.lock` (the web app), both at the
+release's tag:
+
+```bash
+git show v<version>:Cargo.lock | grep -A1 '^name = "<crate>"$'
+git show v<version>:client/bun.lock | grep -F '"<package>@'
+```
+
+Both files cover more than ships, such as test and build tools, so a match
+means the release may be affected.
 
 ## Serving the web client
 
