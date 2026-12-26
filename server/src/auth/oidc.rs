@@ -266,13 +266,19 @@ impl Answer {
         nonce: String,
         pkce_verifier: String,
     ) -> Result<LinkedSubject, Failure> {
-        // RFC 9207: a code minted by another provider is not sent to ours.
-        if self
-            .issuer
-            .is_some_and(|issuer| issuer != provider.issuer())
-        {
-            tracing::warn!("oidc callback names another issuer; refusing");
-            return Err(Failure::Failed);
+        // RFC 9207: a code minted by another provider is not sent to ours,
+        // and another provider's error is not taken for ours.
+        let issuer = self.issuer.as_deref();
+        match provider.may_have_sent(issuer).await {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::warn!(?issuer, "oidc callback does not name our issuer; refusing");
+                return Err(Failure::Failed);
+            }
+            Err(error) => {
+                tracing::error!(%error, "oidc callback names no issuer; cannot check it");
+                return Err(Failure::Unavailable);
+            }
         }
         let Some(code) = self.code else {
             let error = self.error.unwrap_or_default();
