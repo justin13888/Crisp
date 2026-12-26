@@ -79,6 +79,36 @@ jobs:
       - name: Ingredient index is current
         run: just ingredients-check
 
+  # The newest supported PostgreSQL major version; the job above runs the same
+  # tests on the oldest. docs/deployment.md names both.
+  postgres-18:
+    name: Server database tests (PostgreSQL 18)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: crisp
+          POSTGRES_PASSWORD: crisp
+          POSTGRES_DB: crisp
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U crisp"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      CRISP_TEST_DATABASE_URL: postgresql://crisp:crisp@localhost:5432/crisp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      # Every test binary that connects to CRISP_TEST_DATABASE_URL.
+      - name: Test
+        run: cargo test -p crisp-server --test 'postgres*'
+
   mutants:
     name: Mutation testing (changed Rust)
     if: github.event_name == 'pull_request'
