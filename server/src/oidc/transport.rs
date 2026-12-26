@@ -33,7 +33,7 @@ pub enum TransportError {
 #[async_trait]
 pub trait Transport: Send + Sync + 'static {
     /// Sends `request` and returns the whole response, redirects included as
-    /// they are: following one could carry the client secret elsewhere.
+    /// they are: following one could carry the client's credentials elsewhere.
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError>;
 }
 
@@ -59,17 +59,22 @@ impl HttpTransport {
     }
 }
 
-/// Describes `error` with its causes; `reqwest`'s own message names only the
-/// outermost one.
-fn failed(error: &reqwest::Error) -> TransportError {
+/// Describes `error` with its causes; the message of a library's error often
+/// names only the outermost one.
+pub(super) fn chain(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
-    let mut source = std::error::Error::source(error);
+    let mut source = error.source();
     while let Some(cause) = source {
         text.push_str(": ");
         text.push_str(&cause.to_string());
         source = cause.source();
     }
-    TransportError::Failed(text)
+    text
+}
+
+/// `error` as a request that got no response.
+fn failed(error: &reqwest::Error) -> TransportError {
+    TransportError::Failed(chain(error))
 }
 
 #[async_trait]
@@ -156,6 +161,15 @@ mod tests {
         assert_eq!(response.status(), 302);
         assert_eq!(response.headers()["location"], "http://127.0.0.1:1/");
         assert_eq!(response.body(), b"hi");
+    }
+
+    #[test]
+    fn an_error_is_described_with_its_causes() {
+        #[derive(Debug, thiserror::Error)]
+        #[error("outer")]
+        struct Outer(#[source] TransportError);
+        let error = Outer(TransportError::Unhealthy(502));
+        assert_eq!(chain(&error), "outer: the provider answered 502");
     }
 
     #[tokio::test]

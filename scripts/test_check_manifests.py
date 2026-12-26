@@ -126,8 +126,10 @@ class Violations(unittest.TestCase):
         self.assert_only("has a secret in its environment")
 
     def test_a_secret_written_into_the_environment_is_refused(self) -> None:
-        variable = {"name": "CRISP_PLATFORM_SEED", "value": "07"}
+        variable = {"name": "CRISP_OIDC_CLIENT_KEY", "value": "07"}
         self.pod()["containers"][0]["env"] = [variable]
+        self.assert_only("has a secret in its environment")
+        variable["name"] = "CRISP_PLATFORM_SEED"
         self.assert_only("has a secret in its environment")
         variable["value"] = ""
         self.assert_only()
