@@ -30,9 +30,9 @@ PostgreSQL is reachable only from the cluster.
 
 | Asset | Why it matters |
 | --- | --- |
-| Platform endorsement key (`CRISP_PLATFORM_SEED`) | Signs every endorsement and every key-set and revocation-list signature; its `usr…` id is the login audience. Whoever holds it speaks as the server. |
+| Platform endorsement key (`CRISP_PLATFORM_SEED_FILE`) | Signs every endorsement and every key-set and revocation-list signature; its `usr…` id is the login audience. Whoever holds it speaks as the server. |
 | Account sessions | A bearer token publishes, unpublishes, and deletes as its account. |
-| OpenID Connect client secret (`CRISP_OIDC_CLIENT_SECRET`) | Lets its holder redeem this server's authorization codes at the provider, though not without the PKCE verifier only the server has. |
+| OpenID Connect client secret (`CRISP_OIDC_CLIENT_SECRET_FILE`) | Lets its holder redeem this server's authorization codes at the provider, though not without the PKCE verifier only the server has. |
 | Identity keys | A cook's seed signs their recipes and logins. It never reaches the server; the client stores it wrapped in a key file (spec §8.6). |
 | Agent device keys | With the identity key, one signs an agent in to a private server. It stays on the agent's machine in a file only its user can read. |
 | Stored bundles and the index | What the server is for; also what quotas bound and backups protect. |
@@ -64,7 +64,7 @@ PostgreSQL is reachable only from the cluster.
 
 | Threat | Mitigation |
 | --- | --- |
-| Seed read from the cluster or a backup | A Kubernetes Secret readable only by the operators who deploy, never in the database, never logged (`Debug` omits it); custody rules in [Platform key custody](deployment.md#platform-key-custody). |
+| Seed read from the cluster or a backup | A Kubernetes Secret readable only by the operators who deploy, mounted as a read-only file so it is not in the server's environment ([Secrets](deployment.md#secrets-and-configuration)), never in the database, never logged (`Debug` omits it); custody rules in [Platform key custody](deployment.md#platform-key-custody). |
 | A leaked key endorses arbitrary bundles, backdated into its window | Compromise runbook: the key leaves the trusted set entirely (spec §8.4); a key set it signs proves nothing, so clients must re-pin by hand. |
 | A server swaps its key without the cook noticing | Clients pin the key set per server and accept a change only when a current pinned key signed it (spec §8.5). |
 | A retired key that leaked revokes everything | Only a key pinned as current may sign a revocation list (spec §8.8). |

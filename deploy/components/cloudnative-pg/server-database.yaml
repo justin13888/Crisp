@@ -8,11 +8,21 @@ spec:
       containers:
         - name: server
           env:
-            # Written by the operator, which also rotates it.
-            - name: CRISP_DB_APP_URI
-              valueFrom:
-                secretKeyRef:
-                  name: crisp-db-app
-                  key: uri
-            - name: CRISP_DATABASE_URL
-              value: $(CRISP_DB_APP_URI)?sslmode=require
+            - name: CRISP_DATABASE_URL_FILE
+              value: /run/secrets/crisp-db/uri
+            # The operator's URL names no sslmode, and without one the server
+            # would accept a connection in clear text.
+            - name: PGSSLMODE
+              value: require
+          volumeMounts:
+            - name: database
+              mountPath: /run/secrets/crisp-db
+              readOnly: true
+      volumes:
+        # Written by the operator, which also rotates it.
+        - name: database
+          secret:
+            secretName: crisp-db-app
+            items:
+              - key: uri
+                path: uri

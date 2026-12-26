@@ -32,7 +32,7 @@ Internet ──TLS──▶ ingress controller ──HTTP/1.1──▶ Service c
   boot migrations are serialised by an advisory lock. See
   [Scaling](#scaling).
 - **PostgreSQL outside the server's pod**: a managed instance (RDS, Cloud SQL,
-  Neon, …) with `sslmode=require` in `CRISP_DATABASE_URL`, or a cluster run by
+  Neon, …) with `sslmode=require` in its URL, or a cluster run by
   an operator such as CloudNativePG. Use its point-in-time recovery alongside
   the logical [backups](#backups) below.
 - **Only the ingress controller reaches the API port**, enforced by a
@@ -118,10 +118,28 @@ Each HTTP/1.1 connection carries one request at a time, so
 
 ## Secrets and configuration
 
-The server is configured entirely through environment variables, in the
-`crisp` namespace: the two secrets in a Secret, everything else in a
-ConfigMap. The full variable list is in the
+The server reads its secrets from files and everything else from environment
+variables. In the `crisp` namespace the secrets are in a Secret, mounted as
+files, and the rest is in a ConfigMap. The full variable list is in the
 [README](../README.md#server-configuration).
+
+| The file named by | Instead of the variable |
+| --- | --- |
+| `CRISP_DATABASE_URL_FILE` | `CRISP_DATABASE_URL` |
+| `CRISP_PLATFORM_SEED_FILE` | `CRISP_PLATFORM_SEED` |
+| `CRISP_PLATFORM_RETIRED_SEEDS_FILE` | `CRISP_PLATFORM_RETIRED_SEEDS` |
+| `CRISP_OIDC_CLIENT_SECRET_FILE` | `CRISP_OIDC_CLIENT_SECRET` |
+
+Use the files on any deployment. A process's environment is readable in
+`/proc/<pid>/environ` by anything running as the same user, is inherited by
+every child process, and ends up in crash reports and debugging output. The
+server reads each file once, at startup, and ignores one trailing newline. An
+empty file counts as unset. It refuses to start when both forms of a secret are
+set, or when a file it is given cannot be read.
+
+[`deploy/base`](../deploy/base/server.yaml) sets all four and mounts the Secret
+read-only at `/run/secrets/crisp`. The keys below keep the variables' names,
+and each becomes the file of that name.
 
 **The Secret**, named `crisp-server`, holds:
 
@@ -146,7 +164,14 @@ kubectl -n crisp create secret generic crisp-server --from-env-file=<(
 unset seed client url
 ```
 
-Press Enter at the last prompt when CloudNativePG runs the database.
+Press Enter at the last prompt when CloudNativePG runs the database. Its
+component mounts the URL the operator writes instead, and has the server
+require TLS.
+
+The two keys that are not always there, `CRISP_OIDC_CLIENT_SECRET` and
+`CRISP_PLATFORM_RETIRED_SEEDS`, may be left out: the base puts an empty file
+where the Secret has none. The Secret itself must exist, or the pods wait in
+`ContainerCreating`.
 
 Restrict `get`/`list` on Secrets in the namespace to the operators who can
 deploy (anyone who can read the Secret, or exec into the pod, holds the
@@ -391,9 +416,8 @@ works too: for a Gateway API one and a database of your own, copy
    Store the platform seed outside the cluster too
    ([Platform key custody](#platform-key-custody)).
 
-4. **Apply it**, and wait. The server's pods report
-   `CreateContainerConfigError` until CloudNativePG has made the database and
-   written its Secret:
+4. **Apply it**, and wait. The server's pods stay in `ContainerCreating` until
+   CloudNativePG has made the database and written its Secret:
 
    ```bash
    kubectl apply -k deploy/overlays/mine
@@ -840,7 +864,7 @@ crisp_pg() {
       "securityContext":{"runAsNonRoot":true,"runAsUser":70,"seccompProfile":{"type":"RuntimeDefault"}},
       "containers":[{"name":"crisp-pg","image":"'"$image"'",
         "stdin":true,"stdinOnce":true,"command":'"$command"',
-        "envFrom":[{"secretRef":{"name":"crisp-server"}}],
+        "env":[{"name":"CRISP_DATABASE_URL","valueFrom":{"secretKeyRef":{"name":"crisp-server","key":"CRISP_DATABASE_URL"}}}],
         "securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}'
 }
 ```
