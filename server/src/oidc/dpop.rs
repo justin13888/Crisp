@@ -93,3 +93,30 @@ impl<'c> AsyncHttpClient<'c> for DpopHttp<'_> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use openidconnect::http::Request;
+    use serde_json::Value;
+
+    use super::super::transport::HttpTransport;
+    use super::*;
+
+    #[test]
+    fn a_proof_names_the_token_endpoint_without_its_query() {
+        let transport = HttpTransport::new().unwrap();
+        let http = DpopHttp::new(Http(&transport));
+        let request = Request::post("https://id.example/token?tenant=a&v=2")
+            .body(Vec::new())
+            .unwrap();
+        let proof = http.proof(&request);
+        let claims = URL_SAFE_NO_PAD
+            .decode(proof.split('.').nth(1).unwrap())
+            .unwrap();
+        let claims: Value = serde_json::from_slice(&claims).unwrap();
+        assert_eq!(claims["htu"], "https://id.example/token");
+        assert_eq!(claims["htm"], "POST");
+    }
+}
