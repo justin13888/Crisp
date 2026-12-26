@@ -13,6 +13,7 @@ let calls: string[] = [];
 let accounts: AccountView[] = [];
 let outcome: SuspensionOutcome = { sessions_ended: 0, taken_down: [] };
 let refuse: { status: number } | null = null;
+let unreadable = false;
 
 mock.module("../../lib/servers", () => ({
   ...servers,
@@ -58,6 +59,7 @@ const crispServer = {
   // A list is still read while an action is refused.
   accounts: (limit: number, offset: number) => {
     calls.push(`accounts ${limit} ${offset}`);
+    if (unreadable) return Promise.reject(failure(503));
     return Promise.resolve(accounts.slice(offset, offset + limit));
   },
   suspendAccount: (id: string, reason: string, takeDownAll: boolean) =>
@@ -71,6 +73,7 @@ function signedIn(overrides: Record<string, unknown> = {}) {
   accounts = [account("ada"), account("bob")];
   outcome = { sessions_ended: 0, taken_down: [] };
   refuse = null;
+  unreadable = false;
   context = {
     status: "online",
     username: "ada",
@@ -215,6 +218,8 @@ describe("AccountsCard", () => {
       "bob is suspended. 2 sessions ended. 1 document taken down.",
     );
     expect(rows(host)[1]).toContain("Suspended (Harassment): just now");
+    // Told beside the account itself.
+    expect(rows(host)[1]).toContain("2 sessions ended.");
     expect(host.querySelector("form")).toBeNull();
   });
 
@@ -275,6 +280,11 @@ describe("AccountsCard", () => {
     accounts = Array.from({ length: 201 }, (_, n) => account(`cook${n}`));
     const host = await render();
     expect(rows(host)).toHaveLength(200);
+    unreadable = true;
+    await click(host, "Show more accounts");
+    expect(text(host, "[role=alert]")).toContain("refused");
+    expect(rows(host)).toHaveLength(200);
+    unreadable = false;
     // A new account moves the last one shown to the next page.
     accounts = [account("aaa"), ...accounts];
     await click(host, "Show more accounts");

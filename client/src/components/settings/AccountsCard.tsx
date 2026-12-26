@@ -71,6 +71,8 @@ export function AccountsCard() {
   const [more, setMore] = useState(false);
   const [asking, setAsking] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // What the last action concerned: an account, or `null` for the list.
+  const [about, setAbout] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const signedIn = status === "online" && username !== null;
@@ -110,8 +112,9 @@ export function AccountsCard() {
 
   if (!signedIn || !accounts) return null;
 
-  const attempt = async (step: () => Promise<void>) => {
+  const attempt = async (target: string | null, step: () => Promise<void>) => {
     setBusy(true);
+    setAbout(target);
     setNotice(null);
     setError(null);
     try {
@@ -126,7 +129,7 @@ export function AccountsCard() {
   };
 
   const showMore = () =>
-    attempt(async () => {
+    attempt(null, async () => {
       const page = await read(accounts.length);
       // An account created meanwhile may have moved others down a page.
       const known = new Set(accounts.map((account) => account.usr_id));
@@ -139,7 +142,7 @@ export function AccountsCard() {
     account: AccountView,
     act: (server: CrispServer) => Promise<AccountView["suspension"]>,
   ) =>
-    attempt(async () => {
+    attempt(account.usr_id, async () => {
       const suspension = await act(await client()).catch(
         async (cause: unknown) => {
           // Changed elsewhere since the list was read: read it again.
@@ -188,10 +191,9 @@ export function AccountsCard() {
       return null;
     });
 
-  return (
-    <section className="card settings-card" aria-labelledby="accounts-title">
-      <h2 id="accounts-title">{t("accounts.title")}</h2>
-      <p className="muted">{t("accounts.intro")}</p>
+  // Shown where the cook acted, which in a long list is far from its top.
+  const outcome = (
+    <>
       {notice && (
         <p className="banner" role="status">
           {notice}
@@ -202,6 +204,13 @@ export function AccountsCard() {
           {error}
         </p>
       )}
+    </>
+  );
+
+  return (
+    <section className="card settings-card" aria-labelledby="accounts-title">
+      <h2 id="accounts-title">{t("accounts.title")}</h2>
+      <p className="muted">{t("accounts.intro")}</p>
       <ul className="devices">
         {byLogin(accounts).map(({ key, subject, accounts: own }) => (
           <li key={key} className="accounts__login">
@@ -252,11 +261,13 @@ export function AccountsCard() {
                     onCancel={() => setAsking(null)}
                   />
                 )}
+                {about === account.usr_id && outcome}
               </div>
             ))}
           </li>
         ))}
       </ul>
+      {about === null && outcome}
       {more && (
         <button
           type="button"
