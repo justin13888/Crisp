@@ -192,6 +192,8 @@ export const settings = {
     "{{count}} comptes partagent cette connexion : suspendez chacun d’eux.",
   "accounts.shared_many":
     "{{count}} comptes partagent cette connexion : suspendez chacun d’eux.",
+  "accounts.sharedFurther":
+    "D’autres comptes utilisent peut-être cette connexion : affichez plus de comptes pour tous les voir.",
   "accounts.you": "Vous",
   "accounts.lastSignIn": "Dernière connexion : {{when}}",
   "accounts.lastSignInUnknown": "Dernière connexion : inconnue",

@@ -207,18 +207,27 @@ export function AccountsCard() {
     </>
   );
 
+  // Reading the list again may have dropped the account acted on: it was
+  // deleted, or stands past the first page.
+  const besideRow = accounts.some((account) => account.usr_id === about);
+  const groups = byLogin(accounts);
+
   return (
     <section className="card settings-card" aria-labelledby="accounts-title">
       <h2 id="accounts-title">{t("accounts.title")}</h2>
       <p className="muted">{t("accounts.intro")}</p>
       <ul className="devices">
-        {byLogin(accounts).map(({ key, subject, accounts: own }) => (
+        {groups.map(({ key, subject, accounts: own }, index) => (
           <li key={key} className="accounts__login">
             {subject !== null && (
               <p className="muted small">
                 {t("accounts.login", { subject })}
                 {own.length > 1 &&
                   ` ${t("accounts.shared", { count: own.length })}`}
+                {/* The next page may go on with the last login. */}
+                {more &&
+                  index === groups.length - 1 &&
+                  ` ${t("accounts.sharedFurther")}`}
               </p>
             )}
             {own.map((account) => (
@@ -267,7 +276,7 @@ export function AccountsCard() {
           </li>
         ))}
       </ul>
-      {about === null && outcome}
+      {!besideRow && outcome}
       {more && (
         <button
           type="button"

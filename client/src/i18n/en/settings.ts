@@ -180,6 +180,8 @@ export const settings = {
   "accounts.shared_one": "{{count}} account shares this login.",
   "accounts.shared_other":
     "{{count}} accounts share this login: suspend each one.",
+  "accounts.sharedFurther":
+    "Further accounts may share this login: show more accounts to see them all.",
   "accounts.you": "You",
   "accounts.lastSignIn": "Last sign-in: {{when}}",
   "accounts.lastSignInUnknown": "Last sign-in: unknown",

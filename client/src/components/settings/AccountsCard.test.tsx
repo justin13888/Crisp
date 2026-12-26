@@ -275,6 +275,47 @@ describe("AccountsCard", () => {
     expect(rows(host)[1]).toContain("Suspended (Spam)");
   });
 
+  test("tells a failure whose account the list no longer shows", async () => {
+    const page = Array.from({ length: 200 }, (_, n) => account(`cook${n}`));
+    for (const [status, now] of [
+      [404, [account("ada")]], // Deleted.
+      [409, [...page, account("bob")]], // Past the first page.
+    ] as const) {
+      signedIn();
+      const host = await render();
+      await click(host, "Suspend bob");
+      refuse = { status };
+      accounts = [...now];
+      await click(host, "Suspend account");
+      expect(rows(host).join()).not.toContain("bob");
+      expect(host.querySelectorAll("[role=alert]")).toHaveLength(1);
+      expect(text(host, "[role=alert]")).toContain("refused");
+    }
+  });
+
+  test("says when the next page may go on with the last login", async () => {
+    signedIn();
+    const further = "Further accounts may share this login";
+    const login = { issuer: "https://id.example", subject: "42" };
+    accounts = [
+      account("ann", { login: { ...login, subject: "7" } }),
+      ...Array.from({ length: 198 }, (_, n) => account(`cook${n}`)),
+      account("yan", { login }),
+      account("zoe", { login }),
+    ];
+    const host = await render();
+    const logins = () =>
+      [...host.querySelectorAll("li")]
+        .map((li) => li.textContent ?? "")
+        .filter((item) => item.includes("Provider user"));
+    expect(logins()[0]).not.toContain(further);
+    expect(logins()[1]).toContain(further);
+    expect(logins()[1]).not.toContain("suspend each one");
+    await click(host, "Show more accounts");
+    expect(logins()[1]).toContain("2 accounts share this login");
+    expect(host.textContent).not.toContain(further);
+  });
+
   test("reads further pages on request, each account once", async () => {
     signedIn();
     accounts = Array.from({ length: 201 }, (_, n) => account(`cook${n}`));
