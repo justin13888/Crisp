@@ -6,8 +6,9 @@
 //! renewed short-lived one needs no restart. A refused handshake never
 //! carried its request to the application, so the request is sent once more.
 //! A connection lost before the server's reason could be read may be such a
-//! refusal; only a request that changes nothing is then sent again. Either
-//! way the repeat has only the time the first attempt left it.
+//! refusal, so the certificate is read again then too, but only a request that
+//! changes nothing is sent again. Either way the repeat has only the time the
+//! first attempt left it.
 
 use std::error::Error as StdError;
 use std::io::Read as _;
@@ -199,11 +200,9 @@ impl HttpBackend for CertifiedBackend {
             };
             debug!(?error, "the request failed before its answer");
             let alert = refusal(&error);
-            let Some(again) = again.filter(|request| {
-                alert.is_some() || (request.method().is_safe() && connection_lost(&error))
-            }) else {
-                return Err(self.explained(error));
-            };
+            if alert.is_none() && !connection_lost(&error) {
+                return Err(error);
+            }
             let transport = match (&self.files, alert) {
                 (None, Some(_)) => return Err(self.explained(error)),
                 (None, None) => self.current(),
@@ -226,6 +225,12 @@ impl HttpBackend for CertifiedBackend {
                         }
                     }
                 }
+            };
+            // The server may have acted on a request whose connection was lost.
+            let Some(again) = again.filter(|request| alert.is_some() || request.method().is_safe())
+            else {
+                debug!(?alert, "not repeating the request");
+                return Err(self.explained(error));
             };
             transport
                 .execute(within(again, started.elapsed())?)

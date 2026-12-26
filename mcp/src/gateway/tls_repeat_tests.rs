@@ -5,13 +5,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::tests::{Refusing, files, gone, pair};
 use super::*;
-use crate::config::ServerConfig;
-use crate::gateway::{Gateway as _, HttpGateway, Limits, SearchQuery};
-use crate::signer::Signer;
+use crate::gateway::{SearchQuery, search_params};
 
-/// How many connections one request makes to a server that hangs up on each
-/// without answering.
-async fn connections(method: http::Method, files: Option<ClientCertFiles>) -> usize {
+/// A server that hangs up on each connection without answering, and how many
+/// it has accepted.
+fn hanging_up() -> (std::net::SocketAddr, Arc<AtomicUsize>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("binds");
     let address = listener.local_addr().expect("address");
     let accepted = Arc::new(AtomicUsize::new(0));
@@ -22,6 +20,13 @@ async fn connections(method: http::Method, files: Option<ClientCertFiles>) -> us
             drop(stream);
         }
     });
+    (address, accepted)
+}
+
+/// How many connections one request makes to a server that hangs up on each
+/// without answering.
+async fn connections(method: http::Method, files: Option<ClientCertFiles>) -> usize {
+    let (address, accepted) = hanging_up();
     let backend = CertifiedBackend {
         files,
         current: RwLock::new(transport(None).expect("a transport")),
@@ -44,26 +49,63 @@ async fn a_lost_connection_is_tried_again_only_when_that_changes_nothing() {
     }
 }
 
-/// A real transport that counts the requests it was given.
+/// A real transport that counts the requests it was given, and notes the
+/// total timeout of each.
 #[derive(Debug)]
 struct Counting {
     transport: api::ReqwestBackend,
     requests: AtomicUsize,
+    timeouts: Mutex<Vec<Option<Duration>>>,
+}
+
+impl Counting {
+    fn new(http: reqwest::Client) -> Self {
+        Self {
+            transport: api::ReqwestBackend::new(http),
+            requests: AtomicUsize::new(0),
+            timeouts: Mutex::new(Vec::new()),
+        }
+    }
 }
 
 impl HttpBackend for Counting {
     fn execute(&self, request: http::Request<HttpBody>) -> ExecuteFuture<'_> {
         self.requests.fetch_add(1, Ordering::SeqCst);
+        // Only `reqwest`'s own request type can read the timeout.
+        let mut carrier = http::Request::new(reqwest::Body::default());
+        *carrier.uri_mut() = request.uri().clone();
+        *carrier.extensions_mut() = request.extensions().clone();
+        let timed = reqwest::Request::try_from(carrier).expect("a request");
+        let timeout = timed.timeout().copied();
+        self.timeouts.lock().expect("lock").push(timeout);
         self.transport.execute(request)
+    }
+}
+
+#[tokio::test]
+async fn a_publish_whose_connection_was_lost_renews_the_certificate_for_the_next() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (cert, key) = pair();
+    let (address, accepted) = hanging_up();
+    let before = Arc::new(Counting::new(reqwest::Client::new()));
+    let backend = CertifiedBackend {
+        files: Some(files(dir.path(), &cert, &key)),
+        current: RwLock::new(before.clone()),
+    };
+    for sent in 1..=2 {
+        let request = http::Request::post(format!("http://{address}/"))
+            .body(HttpBody::from("a signed recipe"))
+            .expect("a request");
+        backend.execute(request).await.expect_err("no answer");
+        assert_eq!(accepted.load(Ordering::SeqCst), sent, "sent once each");
+        // The second goes through the transport built when the first was lost.
+        assert_eq!(before.requests.load(Ordering::SeqCst), 1);
     }
 }
 
 /// How a GET of `url` through `http` fails, and how many times it was sent.
 async fn failed_get(http: reqwest::Client, url: String) -> (TransportError, usize) {
-    let server = Arc::new(Counting {
-        transport: api::ReqwestBackend::new(http),
-        requests: AtomicUsize::new(0),
-    });
+    let server = Arc::new(Counting::new(http));
     let backend = CertifiedBackend {
         files: None,
         current: RwLock::new(server.clone()),
@@ -104,37 +146,33 @@ async fn a_read_that_never_connected_is_not_repeated() {
 async fn a_repeated_request_has_only_the_time_the_first_one_left() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("binds");
     let address = listener.local_addr().expect("address");
-    let accepted = Arc::new(AtomicUsize::new(0));
-    let counter = Arc::clone(&accepted);
-    // The first connection is lost late; the ones after it never answer.
+    let delay = Duration::from_millis(100);
     std::thread::spawn(move || {
-        let mut held = Vec::new();
         for stream in listener.incoming() {
-            if counter.fetch_add(1, Ordering::SeqCst) == 0 {
-                std::thread::sleep(Duration::from_secs(1));
-            } else {
-                held.push(stream);
-            }
+            std::thread::sleep(delay);
+            drop(stream);
         }
     });
-    let config = ServerConfig {
-        url: format!("http://{address}"),
-        username: "me".into(),
+    let server = Arc::new(Counting::new(reqwest::Client::new()));
+    let backend = CertifiedBackend {
+        files: None,
+        current: RwLock::new(server.clone()),
     };
-    let limits = Limits {
-        timeout: Duration::from_millis(1500),
-        ..Limits::default()
+    // The timeouts are read off the requests, so a slow machine changes nothing.
+    let limit = Duration::from_secs(600);
+    api::Client::with_backend(Arc::new(backend), &format!("http://{address}"))
+        .expect("a client")
+        .with_timeout(Some(limit))
+        .search(search_params(SearchQuery::default()))
+        .await
+        .expect_err("no answer");
+    let timeouts = server.timeouts.lock().expect("lock").clone();
+    let [Some(first), Some(repeat)] = timeouts[..] else {
+        panic!("two requests with a timeout: {timeouts:?}");
     };
-    let gateway =
-        HttpGateway::with_limits(config, Arc::new(Signer::new(None)), limits).expect("gateway");
-    let started = Instant::now();
-    let error = gateway.search(SearchQuery::default()).await;
-    let elapsed = started.elapsed();
-    let error = error.expect_err("no answer").0;
-    assert!(error.contains("within the 1.5s request timeout"), "{error}");
-    assert_eq!(accepted.load(Ordering::SeqCst), 2);
-    // A clock started again would end at 2.5 seconds.
-    assert!(elapsed < Duration::from_millis(2200), "{elapsed:?}");
+    assert_eq!(first, limit);
+    assert!(repeat <= limit - delay, "{repeat:?}");
+    assert!(repeat > limit / 2, "{repeat:?}");
 }
 
 /// Answers one request on a loopback port with 204; returns the port's

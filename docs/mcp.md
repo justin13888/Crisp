@@ -154,6 +154,11 @@ when the key is not the certificate's.
 When the server refuses the certificate, `crisp-mcp` reads the files again and
 repeats the request once, so a renewed short-lived certificate needs no
 restart. If the server still refuses it, the error gives the server's reason.
+A server that hangs up as it refuses can cut that reason off, most often while
+a publish is still sending its recipe. `crisp-mcp` then reads the files again
+but does not repeat the publish, because a lost connection does not prove that
+the server never acted on it. The publish fails with a connection error: try it
+again, and it presents the renewed certificate.
 When a server asks for a certificate and none is set, the error says so and
 names the two variables. This holds for a gateway that refuses in the TLS
 handshake. One that completes the handshake and then answers with an HTTP
