@@ -5,6 +5,8 @@
 //! the process at start, and again each time the server refuses it, so a
 //! renewed short-lived one needs no restart. A refused handshake never
 //! carried its request to the application, so the request is sent once more.
+//! A connection lost before the server's reason could be read may be such a
+//! refusal; only a request that changes nothing is then sent again.
 
 use std::error::Error as StdError;
 use std::io::Read as _;
@@ -161,6 +163,23 @@ impl CertifiedBackend {
         *current = Arc::clone(&renewed);
         Ok(renewed)
     }
+
+    /// `error`, as a [`Refused`] when the server refused the handshake over
+    /// the client's certificate.
+    fn explained(&self, error: TransportError) -> TransportError {
+        let Some(alert) = refusal(&error) else {
+            return error;
+        };
+        warn!(
+            ?alert,
+            set = self.files.is_some(),
+            "the server refused the handshake over the client certificate"
+        );
+        TransportError::connection(match self.files {
+            Some(_) => Refused::Presented(alert),
+            None => Refused::NoneSet,
+        })
+    }
 }
 
 impl HttpBackend for CertifiedBackend {
@@ -175,37 +194,40 @@ impl HttpBackend for CertifiedBackend {
                 Ok(response) => return Ok(response),
                 Err(error) => error,
             };
-            let Some(alert) = refusal(&error) else {
-                return Err(error);
+            debug!(?error, "the request failed before its answer");
+            let alert = refusal(&error);
+            let Some(again) = again.filter(|request| {
+                alert.is_some() || (request.method().is_safe() && connection_lost(&error))
+            }) else {
+                return Err(self.explained(error));
             };
-            let Some(files) = &self.files else {
-                warn!(
-                    ?alert,
-                    "the server asks for a client certificate; none is set"
-                );
-                return Err(TransportError::connection(Refused::NoneSet));
+            let transport = match (&self.files, alert) {
+                (None, Some(_)) => return Err(self.explained(error)),
+                (None, None) => self.current(),
+                (Some(files), alert) => {
+                    info!(
+                        ?alert,
+                        "the server refused the client certificate, or closed the connection; \
+                         reading the certificate again"
+                    );
+                    match (self.reload(files), alert) {
+                        (Ok(renewed), _) => renewed,
+                        (Err(problem), Some(alert)) => {
+                            warn!(%problem, "could not read the client certificate again");
+                            let refused = Refused::Unreadable { alert, problem };
+                            return Err(TransportError::connection(refused));
+                        }
+                        (Err(problem), None) => {
+                            debug!(%problem, "keeping the client certificate read before");
+                            self.current()
+                        }
+                    }
+                }
             };
-            info!(
-                ?alert,
-                "the server refused the client certificate; reading it again"
-            );
-            let renewed = self.reload(files).map_err(|problem| {
-                warn!(%problem, "could not read the client certificate again");
-                TransportError::connection(Refused::Unreadable { alert, problem })
-            })?;
-            let Some(again) = again else {
-                return Err(TransportError::connection(Refused::Presented(alert)));
-            };
-            renewed.execute(again).await.map_err(|error| {
-                let Some(alert) = refusal(&error) else {
-                    return error;
-                };
-                warn!(
-                    ?alert,
-                    "the server refused the client certificate as read again"
-                );
-                TransportError::connection(Refused::Presented(alert))
-            })
+            transport
+                .execute(again)
+                .await
+                .map_err(|error| self.explained(error))
         })
     }
 }
@@ -268,9 +290,23 @@ fn refusal(error: &TransportError) -> Option<AlertDescription> {
     .then_some(*alert)
 }
 
-/// The TLS error under `error`, if there is one. An [`std::io::Error`]
-/// leaves the error it wraps out of its source chain, so it is opened.
+/// Whether the server closed the connection without answering the request.
+/// In TLS 1.3 a server judges the certificate after the client has finished
+/// connecting, so one that refuses it and hangs up can end the connection
+/// before `reqwest` reads its alert, which is then lost.
+fn connection_lost(error: &TransportError) -> bool {
+    cause::<reqwest::Error>(error)
+        .is_some_and(|e| e.is_request() && !e.is_connect() && !e.is_timeout())
+}
+
+/// The TLS error under `error`, if there is one.
 fn tls_error<'a>(error: &'a (dyn StdError + 'static)) -> Option<&'a rustls::Error> {
+    cause(error)
+}
+
+/// The first `T` under `error`, if there is one. An [`std::io::Error`]
+/// leaves the error it wraps out of its source chain, so it is opened.
+fn cause<'a, T: StdError + 'static>(error: &'a (dyn StdError + 'static)) -> Option<&'a T> {
     let mut next = Some(error);
     while let Some(error) = next {
         if let Some(found) = error.downcast_ref() {

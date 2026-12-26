@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::config::{Config, ServerConfig};
@@ -169,14 +170,10 @@ struct Refusing {
 impl HttpBackend for Refusing {
     fn execute(&self, _request: http::Request<HttpBody>) -> ExecuteFuture<'_> {
         *self.requests.lock().expect("lock") += 1;
-        Box::pin(async { Err(alerted(self.alert)) })
+        // `reqwest` reports the TLS error in an I/O error.
+        let error = std::io::Error::other(rustls::Error::AlertReceived(self.alert));
+        Box::pin(async { Err(TransportError::connection(error)) })
     }
-}
-
-/// The failure `reqwest` reports for `alert`: the TLS error, in an I/O error.
-fn alerted(alert: AlertDescription) -> TransportError {
-    let alert = rustls::Error::AlertReceived(alert);
-    TransportError::connection(std::io::Error::other(alert))
 }
 
 /// What a call through a server that answers with `alert` is reported as,
@@ -197,6 +194,14 @@ async fn call(files: Option<ClientCertFiles>, alert: AlertDescription) -> (Optio
     let error: api::Error<String> = api::Error::Transport(error);
     let requests = *server.requests.lock().expect("lock");
     (refused("searching", &error).map(|e| e.0), requests)
+}
+
+/// Files that are not there.
+fn gone() -> ClientCertFiles {
+    ClientCertFiles {
+        cert: "/nonexistent/client.pem".into(),
+        key: "/nonexistent/client.key".into(),
+    }
 }
 
 #[tokio::test]
@@ -238,14 +243,45 @@ async fn another_failure_is_not_blamed_on_the_certificate() {
 
 #[tokio::test]
 async fn a_certificate_that_cannot_be_read_again_says_why() {
-    let gone = ClientCertFiles {
-        cert: "/nonexistent/client.pem".into(),
-        key: "/nonexistent/client.key".into(),
-    };
-    let (message, _) = call(Some(gone), AlertDescription::CertificateExpired).await;
+    let (message, _) = call(Some(gone()), AlertDescription::CertificateExpired).await;
     let message = message.expect("a refusal");
     assert!(message.contains("CertificateExpired"), "{message}");
     assert!(message.contains("could not read CRISP_CLIENT_CERT_PATH"));
+}
+
+/// How many connections one request makes to a server that hangs up on each
+/// without answering.
+async fn connections(method: http::Method, files: Option<ClientCertFiles>) -> usize {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("binds");
+    let address = listener.local_addr().expect("address");
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&accepted);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            counter.fetch_add(1, Ordering::SeqCst);
+            drop(stream);
+        }
+    });
+    let backend = CertifiedBackend {
+        files,
+        current: RwLock::new(transport(None).expect("a transport")),
+    };
+    let request = http::Request::builder()
+        .method(method)
+        .uri(format!("http://{address}/"))
+        .body(HttpBody::empty())
+        .expect("a request");
+    backend.execute(request).await.expect_err("no answer");
+    accepted.load(Ordering::SeqCst)
+}
+
+#[tokio::test]
+async fn a_lost_connection_is_tried_again_only_when_that_changes_nothing() {
+    // Files that cannot be read again leave the certificate as it was.
+    for files in [None, Some(gone())] {
+        assert_eq!(connections(http::Method::GET, files.clone()).await, 2);
+        assert_eq!(connections(http::Method::POST, files).await, 1);
+    }
 }
 
 #[test]
