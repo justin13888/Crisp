@@ -145,6 +145,21 @@ fn pem_that_holds_no_real_certificate_is_refused() {
     assert!(message.contains(CERT_PATH), "{message}");
 }
 
+#[test]
+fn a_client_that_fails_to_build_for_another_reason_does_not_blame_the_files() {
+    // A header value cannot hold a line break.
+    let error = reqwest::Client::builder()
+        .user_agent("\n")
+        .build()
+        .expect_err("no client");
+    for files in [None, Some(&gone())] {
+        let message = not_started(files, &error).0;
+        let start = "could not start the HTTP client: ";
+        assert!(message.starts_with(start), "{message}");
+        assert!(!message.contains(CERT_PATH), "{message}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_key_others_can_read_is_refused() {

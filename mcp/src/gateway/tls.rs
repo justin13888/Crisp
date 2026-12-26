@@ -126,11 +126,17 @@ fn transport(files: Option<&ClientCertFiles>) -> Result<Arc<dyn HttpBackend>, Ga
     if let Some(files) = files {
         builder = builder.identity(files.identity()?);
     }
-    let http = builder.build().map_err(|e| match files {
-        Some(files) if tls_error(&e).is_some() => files.unusable(&e),
-        _ => GatewayError(format!("could not start the HTTP client: {e}")),
-    })?;
+    let http = builder.build().map_err(|e| not_started(files, &e))?;
     Ok(Arc::new(api::ReqwestBackend::new(http)))
+}
+
+/// Why the HTTP client could not be built: the certificate in `files` only
+/// when the failure is a TLS one.
+fn not_started(files: Option<&ClientCertFiles>, error: &reqwest::Error) -> GatewayError {
+    match files {
+        Some(files) if tls_error(error).is_some() => files.unusable(error),
+        _ => GatewayError(format!("could not start the HTTP client: {error}")),
+    }
 }
 
 /// An [`HttpBackend`] that presents the client certificate, if one is set,
