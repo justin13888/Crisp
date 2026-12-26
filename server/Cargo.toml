@@ -48,6 +48,10 @@ openidconnect = { version = "4.1.0", default-features = false }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
 rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std"] }
 ml-dsa = { version = "0.1.2", default-features = false }
+# Signs with this server's own client key and with throwaway DPoP keys, as FAPI
+# 2.0 providers require. Already in the tree: the library verifies with it, but
+# its own signing type reads only PEM and makes no keys.
+ed25519-dalek = { version = "3.0.0", features = ["pkcs8"] }
 base64 = "0.22.1"
 
 # Storage — PostgreSQL via the SeaORM async ORM and its migration runner.
@@ -90,7 +94,6 @@ kynos = { git = "https://github.com/getkono/kynos", rev = "4e9c74921f0ff17dd18f4
     "test-util",
 ] }
 # The mock OIDC provider's signing keys (`tests/oidc/provider.rs`).
-ed25519-dalek = "3.0.0"
 ml-dsa = "0.1.2"
 # A paused clock, for the provider's cooldowns.
 tokio = { workspace = true, features = ["test-util"] }

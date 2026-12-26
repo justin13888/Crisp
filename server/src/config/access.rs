@@ -8,6 +8,7 @@ use openidconnect::url::{Host, Url};
 use openidconnect::{ClientId, ClientSecret, IssuerUrl, RedirectUrl};
 
 use super::parse::parse_positive;
+use crate::oidc::ClientKey;
 use crate::storage::Validity;
 
 /// The default lifetime of a session signed in through the provider: 24 hours.
@@ -22,6 +23,16 @@ pub const DEFAULT_DEVICE_APPROVAL_TTL_SECS: i64 = 30 * 24 * 60 * 60;
 /// What the configured redirect URL's path must end with: the callback route.
 const CALLBACK_PATH: &str = "/auth/oidc/callback";
 
+/// How this server proves to the provider that it is its client.
+#[derive(Debug, Clone)]
+pub enum ClientAuth {
+    /// A shared secret (`CRISP_OIDC_CLIENT_SECRET`).
+    Secret(ClientSecret),
+    /// An Ed25519 key (`CRISP_OIDC_CLIENT_KEY`), used the way a provider that
+    /// enforces FAPI 2.0 requires.
+    Key(ClientKey),
+}
+
 /// The OpenID Connect provider every sign-in goes through.
 #[derive(Debug, Clone)]
 pub struct OidcOptions {
@@ -30,9 +41,8 @@ pub struct OidcOptions {
     pub issuer: IssuerUrl,
     /// This server's client id (`CRISP_OIDC_CLIENT_ID`).
     pub client_id: ClientId,
-    /// This server's client secret (`CRISP_OIDC_CLIENT_SECRET`); its `Debug`
-    /// form is redacted.
-    pub client_secret: ClientSecret,
+    /// This server's client secret or key; its `Debug` form shows neither.
+    pub client_auth: ClientAuth,
     /// The public URL of `GET /auth/oidc/callback`
     /// (`CRISP_OIDC_REDIRECT_URL`), as registered at the provider.
     pub redirect_url: RedirectUrl,
@@ -104,16 +114,17 @@ pub(super) fn read_access(set: &impl Fn(&str) -> Option<String>) -> eyre::Result
 ///
 /// # Errors
 ///
-/// Returns an error if only some of the four required variables are set, a
-/// URL is malformed or not `https` (`http` is accepted for a loopback host,
-/// for development), or a lifetime is not positive.
+/// Returns an error if only some of the required variables are set, not
+/// exactly one of the client secret and the client key is, the key cannot be
+/// read, a URL is malformed or not `https` (`http` is accepted for a loopback
+/// host, for development), or a lifetime is not positive.
 pub(super) fn oidc(set: &impl Fn(&str) -> Option<String>) -> eyre::Result<Option<OidcOptions>> {
-    const REQUIRED: [&str; 4] = [
+    const REQUIRED: [&str; 3] = [
         "CRISP_OIDC_ISSUER",
         "CRISP_OIDC_CLIENT_ID",
-        "CRISP_OIDC_CLIENT_SECRET",
         "CRISP_OIDC_REDIRECT_URL",
     ];
+    const CREDENTIALS: [&str; 2] = ["CRISP_OIDC_CLIENT_SECRET", "CRISP_OIDC_CLIENT_KEY"];
     const LIFETIMES: [(&str, i64); 3] = [
         ("CRISP_OIDC_SESSION_TTL_SECS", DEFAULT_OIDC_SESSION_TTL_SECS),
         (
@@ -125,14 +136,34 @@ pub(super) fn oidc(set: &impl Fn(&str) -> Option<String>) -> eyre::Result<Option
             DEFAULT_DEVICE_APPROVAL_TTL_SECS,
         ),
     ];
-    let values = REQUIRED.map(|key| set(key).map(|value| value.trim().to_owned()));
+    let trimmed = |key| set(key).map(|value| value.trim().to_owned());
+    let values = REQUIRED.map(trimmed);
+    let credentials = CREDENTIALS.map(trimmed);
     let lifetimes = LIFETIMES.map(|(key, default)| (key, set(key), default));
-    if values.iter().all(Option::is_none) && lifetimes.iter().all(|(_, set, _)| set.is_none()) {
+    let mut required = values.iter().chain(&credentials);
+    if required.all(Option::is_none) && lifetimes.iter().all(|(_, set, _)| set.is_none()) {
         return Ok(None);
     }
-    let [Some(issuer), Some(id), Some(secret), Some(redirect)] = values else {
+    let client_auth = match credentials {
+        [Some(_), Some(_)] => {
+            let both = CREDENTIALS.join(" and ");
+            return Err(eyre!("{both} are both set: remove one"));
+        }
+        [Some(secret), None] => Some(ClientAuth::Secret(ClientSecret::new(secret))),
+        [None, Some(key)] => {
+            let key = ClientKey::parse(&key).wrap_err("CRISP_OIDC_CLIENT_KEY cannot be used")?;
+            Some(ClientAuth::Key(key))
+        }
+        [None, None] => None,
+    };
+    let ([Some(issuer), Some(id), Some(redirect)], Some(client_auth)) = (values, client_auth)
+    else {
         // Half a configuration would leave registration open to anyone.
-        return Err(eyre!("OIDC needs all of {} to be set", REQUIRED.join(", ")));
+        return Err(eyre!(
+            "OIDC needs all of {} to be set, and one of {}",
+            REQUIRED.join(", "),
+            CREDENTIALS.join(" and ")
+        ));
     };
     secure_url("CRISP_OIDC_ISSUER", &issuer)?;
     let callback = secure_url("CRISP_OIDC_REDIRECT_URL", &redirect)?;
@@ -146,7 +177,7 @@ pub(super) fn oidc(set: &impl Fn(&str) -> Option<String>) -> eyre::Result<Option
     Ok(Some(OidcOptions {
         issuer: IssuerUrl::new(issuer).wrap_err("CRISP_OIDC_ISSUER is not a URL")?,
         client_id: ClientId::new(id),
-        client_secret: ClientSecret::new(secret),
+        client_auth,
         redirect_url: RedirectUrl::new(redirect)
             .wrap_err("CRISP_OIDC_REDIRECT_URL is not a URL")?,
         session_ttl_secs: session?,
@@ -211,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn all_four_variables_turn_it_on() {
+    fn the_required_variables_turn_it_on() {
         let options = load(&FULL).unwrap().expect("on");
         assert_eq!(options.issuer.as_str(), "https://id.example");
         assert_eq!(options.client_id.as_str(), "crisp");
@@ -219,6 +250,32 @@ mod tests {
         assert!(!format!("{options:?}").contains("hunter2"));
         let options = load(&with("CRISP_OIDC_SESSION_TTL_SECS", "60")).unwrap();
         assert_eq!(options.unwrap().session_ttl_secs, 60);
+    }
+
+    /// The key of RFC 8037, Appendix A.
+    const KEY: &str = "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g";
+
+    #[test]
+    fn a_client_key_stands_in_for_the_secret() {
+        let mut vars = FULL.to_vec();
+        vars.retain(|(name, _)| *name != "CRISP_OIDC_CLIENT_SECRET");
+        vars.push(("CRISP_OIDC_CLIENT_KEY", KEY));
+        let options = load(&vars).unwrap().expect("on");
+        assert!(matches!(options.client_auth, ClientAuth::Key(_)));
+        assert!(!format!("{options:?}").contains(KEY));
+
+        let error = load(&with("CRISP_OIDC_CLIENT_KEY", KEY)).unwrap_err();
+        let error = error.to_string();
+        assert!(error.contains("CRISP_OIDC_CLIENT_SECRET"), "{error}");
+        assert!(error.contains("CRISP_OIDC_CLIENT_KEY"), "{error}");
+        assert!(!error.contains(KEY), "{error}");
+        assert!(load(&[("CRISP_OIDC_CLIENT_KEY", KEY)]).is_err(), "alone");
+
+        vars.pop();
+        vars.push(("CRISP_OIDC_CLIENT_KEY", "hunter2!"));
+        let error = format!("{:?}", load(&vars).unwrap_err());
+        assert!(error.contains("CRISP_OIDC_CLIENT_KEY"), "{error}");
+        assert!(!error.contains("hunter2"), "{error}");
     }
 
     #[test]

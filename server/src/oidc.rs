@@ -8,16 +8,29 @@
 //! keeps no per-login state and never sees a Crisp key: [`crate::auth::oidc`]
 //! holds the routes, and [`crate::storage::OidcStore`] what they remember.
 //!
+//! This server proves itself to the provider with a client secret, or with an
+//! Ed25519 key ([`ClientKey`]) as FAPI 2.0 requires: the login's parameters
+//! are then pushed to the provider rather than sent through the browser, the
+//! code exchange carries a DPoP proof, and every callback must name its
+//! issuer. The two never mix.
+//!
 //! A request authenticated by an existing session never reaches the provider,
 //! so an outage there stops new sign-ins only.
 
+mod client_key;
+mod dpop;
+mod exchange;
 mod keys;
 mod logout;
+mod metadata;
+mod par;
 mod provider;
 mod transport;
 
+pub use client_key::{ClientKey, ClientKeyError};
 pub use keys::{ProviderKey, SigningAlg, allowed_algorithms};
 pub use logout::{LOGOUT_EVENT, LogoutToken};
+pub use metadata::Unsupported;
 pub use provider::{Login, Provider, ProviderError, Subject};
 pub use transport::{HttpTransport, Transport, TransportError};
 

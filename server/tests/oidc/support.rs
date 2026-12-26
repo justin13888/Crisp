@@ -10,7 +10,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crisp_core::sign::SecretKeySet;
-use crisp_server::config::{Config, OidcOptions};
+use crisp_server::config::{ClientAuth, Config, OidcOptions};
+use crisp_server::oidc::ClientKey;
 use crisp_server::state::App;
 use crisp_server::storage::Storage;
 use kynos::http::StatusCode;
@@ -19,6 +20,7 @@ use openidconnect::{ClientId, ClientSecret, IssuerUrl, RedirectUrl};
 use serde_json::{Value, json};
 
 use crate::common::{Harness, MockStorage, platform, signed_profile, test_config};
+use provider::strict::CLIENT_KEY;
 use provider::{CLIENT_ID, CLIENT_SECRET, ISSUER, MockProvider, REDIRECT_URL, Tweak};
 
 /// The web app page a sign-in returns to.
@@ -30,12 +32,20 @@ pub fn oidc_config() -> Config {
     config.oidc = Some(OidcOptions {
         issuer: IssuerUrl::new(ISSUER.to_owned()).unwrap(),
         client_id: ClientId::new(CLIENT_ID.to_owned()),
-        client_secret: ClientSecret::new(CLIENT_SECRET.to_owned()),
+        client_auth: ClientAuth::Secret(ClientSecret::new(CLIENT_SECRET.to_owned())),
         redirect_url: RedirectUrl::new(REDIRECT_URL.to_owned()).unwrap(),
         session_ttl_secs: 86_400,
         device_session_ttl_secs: 3_600,
         device_approval_ttl_secs: 2_592_000,
     });
+    config
+}
+
+/// [`oidc_config`] with the client key a strict provider knows.
+pub fn client_key_config() -> Config {
+    let mut config = oidc_config();
+    let key = ClientKey::parse(CLIENT_KEY).expect("a client key");
+    config.oidc.as_mut().expect("a provider").client_auth = ClientAuth::Key(key);
     config
 }
 
@@ -73,6 +83,13 @@ impl World {
         Self::with_config(oidc_config())
     }
 
+    /// A server with a client key, and a provider that enforces FAPI 2.0.
+    pub fn strict() -> Self {
+        let world = Self::with_config(client_key_config());
+        world.provider.enforce_fapi();
+        world
+    }
+
     /// A server with `config`.
     pub fn with_config(config: Config) -> Self {
         let storage = Arc::new(MockStorage::default());
@@ -106,9 +123,7 @@ impl World {
         let body: Value = response.json();
         let url = body["authorization_url"].as_str().unwrap().to_owned();
         let verifier = body["verifier"].as_str().unwrap().to_owned();
-        let parsed = openidconnect::url::Url::parse(&url).unwrap();
-        let state = parsed.query_pairs().find(|(name, _)| name == "state");
-        let state = state.expect("a state").1.into_owned();
+        let state = self.provider.parameters(&url).unwrap()["state"].clone();
         self.browser.lock().unwrap().insert(state, verifier);
         url
     }

@@ -1,7 +1,10 @@
 //! An in-memory OpenID Connect provider behind the server's `Transport`:
 //! discovery, keys, and a token endpoint that checks what a real one checks
 //! (client secret, redirect URL, PKCE, single use), plus hooks to break each
-//! answer, rotate the keys, or take the provider down.
+//! answer, rotate the keys, or take the provider down. In its strict mode it
+//! enforces FAPI 2.0 instead of taking a client secret.
+
+pub mod strict;
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -18,6 +21,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::common::now;
+use strict::{Form, Strict};
 
 pub const ISSUER: &str = "https://id.example";
 pub const CLIENT_ID: &str = "crisp";
@@ -62,7 +66,7 @@ impl Key {
     }
 
     /// Its public JWK.
-    fn jwk(self) -> Value {
+    pub fn jwk(self) -> Value {
         match self {
             Self::Ed25519(seed) => {
                 let key = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]).verifying_key();
@@ -125,6 +129,10 @@ struct State {
     keys: Vec<Key>,
     down: bool,
     secret_in_body: bool,
+    /// The strict mode's state, when it is on.
+    strict: Option<Strict>,
+    /// The last change to the discovery document.
+    describe: fn(&mut Value),
     /// Whether discovery promises `iss` in every callback (RFC 9207).
     promises_iss: bool,
     grants: HashMap<String, Grant>,
@@ -144,6 +152,8 @@ impl Default for MockProvider {
             keys: vec![Key::Ed25519(1)],
             down: false,
             secret_in_body: false,
+            strict: None,
+            describe: |_| {},
             promises_iss: false,
             grants: HashMap::new(),
             requests: Vec::new(),
@@ -165,6 +175,33 @@ impl MockProvider {
     /// Accepts the client secret in the request body only.
     pub fn take_secret_in_body(&self) {
         self.0.lock().unwrap().secret_in_body = true;
+    }
+
+    /// Enforces FAPI 2.0 from now on, for the client that holds
+    /// [`strict::CLIENT_KEY`].
+    pub fn enforce_fapi(&self) {
+        self.0.lock().unwrap().strict = Some(Strict::default());
+    }
+
+    /// Reads or changes the strict mode's state.
+    pub fn strictly<T>(&self, work: impl FnOnce(&mut Strict) -> T) -> T {
+        work(self.0.lock().unwrap().strict.as_mut().expect("strict"))
+    }
+
+    /// Changes the discovery document with `describe` before it is sent.
+    pub fn describe(&self, describe: fn(&mut Value)) {
+        self.0.lock().unwrap().describe = describe;
+    }
+
+    /// The parameters of the login `authorization_url` starts, or why a
+    /// strict provider refuses it.
+    pub fn parameters(&self, authorization_url: &str) -> Result<Form, String> {
+        assert!(authorization_url.starts_with(&format!("{ISSUER}/authorize?")));
+        let url = Url::parse(authorization_url).unwrap();
+        match &self.0.lock().unwrap().strict {
+            Some(strict) => strict.pushed(&url),
+            None => Ok(url.query_pairs().into_owned().collect()),
+        }
     }
 
     /// Promises, in discovery, to name the issuer in every callback. Callers
@@ -193,9 +230,7 @@ impl MockProvider {
         sid: Option<&str>,
         tweak: Tweak,
     ) -> Vec<(String, String)> {
-        let url = Url::parse(authorization_url).unwrap();
-        assert!(authorization_url.starts_with(&format!("{ISSUER}/authorize?")));
-        let query: HashMap<String, String> = url.query_pairs().into_owned().collect();
+        let query = self.parameters(authorization_url).unwrap();
         for (name, expected) in [
             ("response_type", "code"),
             ("client_id", CLIENT_ID),
@@ -248,16 +283,21 @@ impl MockProvider {
 
     /// Answers the token endpoint: a verified grant's tokens, or an error.
     fn token(state: &mut State, request: &HttpRequest) -> (u16, Value) {
-        let form: HashMap<String, String> =
-            openidconnect::url::form_urlencoded::parse(request.body())
-                .into_owned()
-                .collect();
+        let form = strict::form(request);
         let encoded = |value: &str| -> String {
             openidconnect::url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
         };
         let basic = STANDARD.encode(format!("{}:{}", encoded(CLIENT_ID), encoded(CLIENT_SECRET)));
         let authorization = request.headers().get("authorization");
-        let authorized = if state.secret_in_body {
+        let authorized = if let Some(strict) = &mut state.strict {
+            let proven = strict
+                .authenticate(request, &form)
+                .and_then(|()| strict.check_proof(request));
+            if let Err(refusal) = proven {
+                return refusal;
+            }
+            true
+        } else if state.secret_in_body {
             authorization.is_none()
                 && form
                     .get("client_secret")
@@ -278,8 +318,13 @@ impl MockProvider {
         if challenge != grant.challenge {
             return (400, json!({ "error": "invalid_grant" }));
         }
+        let token_type = if state.strict.is_some() {
+            "DPoP"
+        } else {
+            "Bearer"
+        };
         let tokens = json!({
-            "access_token": "provider-access-token", "token_type": "Bearer", "expires_in": 300,
+            "access_token": "provider-access-token", "token_type": token_type, "expires_in": 300,
             "id_token": grant.key.jwt(grant.header, &grant.claims),
         });
         (200, tokens)
@@ -317,6 +362,10 @@ impl Transport for MockProvider {
                 if state.promises_iss {
                     metadata["authorization_response_iss_parameter_supported"] = json!(true);
                 }
+                if state.strict.is_some() {
+                    Strict::describe(&mut metadata);
+                }
+                (state.describe)(&mut metadata);
                 (200, metadata)
             }
             "/keys" => {
@@ -324,11 +373,15 @@ impl Transport for MockProvider {
                 (200, json!({ "keys": keys }))
             }
             "/token" => Self::token(&mut state, &request),
+            "/par" if state.strict.is_some() => state.strict.as_mut().unwrap().push(&request),
             other => panic!("unexpected provider request: {other}"),
         };
-        let response = http::Response::builder()
+        let mut response = http::Response::builder()
             .status(status)
             .header("content-type", "application/json");
+        if let Some(strict) = &state.strict {
+            response = strict.answer(response);
+        }
         Ok(response.body(body.to_string().into_bytes()).unwrap())
     }
 }
