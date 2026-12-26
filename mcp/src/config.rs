@@ -59,6 +59,8 @@ pub struct Config {
     pub display_name: Option<String>,
     /// The server to publish to, when configured.
     pub server: Option<ServerConfig>,
+    /// The TLS client certificate for a server that asks for one.
+    pub client_cert: Option<crate::gateway::ClientCertFiles>,
     /// This machine's device key and name.
     pub device: DeviceConfig,
     /// Whether logs are JSON lines rather than text.
@@ -76,9 +78,10 @@ impl Config {
     /// # Errors
     ///
     /// Returns a [`ConfigError`] when a variable is set without the one it
-    /// needs (a key file with no passphrase, a server URL with no username),
-    /// or when `CRISP_SERVER_URL` is not `https://` (`http://` is accepted
-    /// only for `localhost`, `127.0.0.1`, and `[::1]`).
+    /// needs (a key file with no passphrase, a server URL with no username,
+    /// a client certificate with no key, or the reverse), or when
+    /// `CRISP_SERVER_URL` is not `https://` (`http://` is accepted only for
+    /// `localhost`, `127.0.0.1`, and `[::1]`).
     pub fn from_env() -> Result<Self, ConfigError> {
         let set = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
         Self::from_lookup(|name| set(name).or_else(|| from_system(name)))
@@ -134,6 +137,7 @@ impl Config {
             key,
             display_name: lookup("CRISP_DISPLAY_NAME").map(|n| n.trim().to_owned()),
             server,
+            client_cert: crate::gateway::ClientCertFiles::from_lookup(&lookup)?,
             device: device_config(&lookup),
             json_logs: lookup("CRISP_LOG_FORMAT").is_some_and(|f| f == "json"),
         })

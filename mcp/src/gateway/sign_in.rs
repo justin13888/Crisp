@@ -63,26 +63,25 @@ enum SignIn {
 }
 
 impl HttpGateway {
-    /// A sign-in step's [`Self::failure`]: unless a limit was passed, which
-    /// says nothing about the account, it adds a hint about registering the
-    /// identity, `key` naming what it is registered with.
-    fn sign_in_failure<E: std::fmt::Display>(
+    /// A sign-in step's [`Self::failure`]: unless the call went
+    /// [`Self::unanswered`], which says nothing about the account, it adds a
+    /// hint about registering the identity, `key` naming what it is
+    /// registered with.
+    pub(super) fn sign_in_failure<E: std::fmt::Display>(
         &self,
         what: &str,
         started: Instant,
         error: &api::Error<E>,
         key: &str,
     ) -> GatewayError {
-        self.limits
-            .exceeded(what, started, error)
-            .unwrap_or_else(|| {
-                let username = &self.config.username;
-                GatewayError(format!(
-                    "{} (is {username:?} registered on this server{key}? \
+        self.unanswered(what, started, error).unwrap_or_else(|| {
+            let username = &self.config.username;
+            GatewayError(format!(
+                "{} (is {username:?} registered on this server{key}? \
                      Register it in the Crisp app first)",
-                    answered(what, error).0
-                ))
-            })
+                answered(what, error).0
+            ))
+        })
     }
 
     /// A signed-in client, signing in when there is no session yet.

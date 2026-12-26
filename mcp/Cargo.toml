@@ -62,3 +62,4 @@ kynos = { git = "https://github.com/getkono/kynos", rev = "4e9c74921f0ff17dd18f4
     "test-util",
 ] }
 sea-orm = { version = "2.0.4", default-features = false }
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
