@@ -1003,6 +1003,34 @@ export interface RecipeView {
 }
 
 /**
+ * An account, as an administrator sees it.
+ */
+export interface AccountView {
+    /**
+     * The `usr…` id, which names it to the server.
+     */
+    usr_id: string;
+    /**
+     * The username.
+     */
+    username: string;
+    /**
+     * When its owner last signed in (epoch seconds), or `null` when no
+     * sign-in is on record.
+     */
+    last_sign_in_at: number | null;
+    /**
+     * The provider user it is linked to, if any. Accounts with the same one
+     * belong to one person.
+     */
+    login: AccountLoginView | null;
+    /**
+     * Its suspension, or `null` while it is not suspended.
+     */
+    suspension: AccountSuspensionView | null;
+}
+
+/**
  * An agent device waiting for approval.
  */
 export interface WaitingDeviceView {
@@ -1638,6 +1666,20 @@ export interface Revocation {
 }
 
 /**
+ * That an account is suspended.
+ */
+export interface AccountSuspensionView {
+    /**
+     * Why.
+     */
+    reason: SuspensionReason;
+    /**
+     * Since when (epoch seconds).
+     */
+    since: number;
+}
+
+/**
  * The allowlisted raster image formats (`crisp-v1.cddl`: `blob.media_type`).
  *
  * Only raster formats are permitted — no SVG, video, audio, or fonts — to
@@ -1887,6 +1929,20 @@ export interface BookStructure {
 }
 
 /**
+ * The user of the server's sign-in provider an account is linked to.
+ */
+export interface AccountLoginView {
+    /**
+     * The provider's issuer URL.
+     */
+    issuer: string;
+    /**
+     * The user's id there.
+     */
+    subject: string;
+}
+
+/**
  * What a [`Temperature`] applies to (`crisp-v1.cddl`: `temperature.target`).
  */
 export type TemperatureTarget = "oven" | "internal" | "oil" | "pan" | "water";
@@ -1946,6 +2002,20 @@ export interface Yield {
      * The unit of the amount, e.g. "servings" or "cookies".
      */
     unit_text: LocalizedText;
+}
+
+/**
+ * What a suspension did.
+ */
+export interface SuspensionOutcome {
+    /**
+     * How many sessions it ended.
+     */
+    sessions_ended: number;
+    /**
+     * The documents taken down with the account.
+     */
+    taken_down: string[];
 }
 
 /**
@@ -2100,6 +2170,11 @@ export interface Times {
     total?: Quantity;
 }
 
+/**
+ * Why an account is suspended.
+ */
+export type SuspensionReason = "copyright" | "illegal" | "spam" | "harassment" | "other";
+
 
 /**
  * An opened `.crisp` file. Decoding is strict but does not verify; call
@@ -2192,6 +2267,12 @@ export class Bundle {
 export class CrispServer {
     free(): void;
     [Symbol.dispose](): void;
+    /**
+     * A page of the server's accounts by username, those of one provider
+     * user together. Rejects with status 403 unless the session is an
+     * administrator's.
+     */
+    accounts(limit: number, offset: number): Promise<AccountView[]>;
     /**
      * Approves the device `reviewDevice` showed for `code`, named by its
      * `id`. Rejects with status 404 when the code no longer stands for it.
@@ -2304,6 +2385,12 @@ export class CrispServer {
      */
     suggestIngredient(suggestion: IngredientSuggestion): Promise<FiledSuggestion>;
     /**
+     * Suspends an account, which ends its sessions and its agents' at once,
+     * and takes down everything it published when `takeDownAll`. Rejects
+     * with status 404 for an unknown account and 409 for a suspended one.
+     */
+    suspendAccount(usrId: string, reason: SuspensionReason, takeDownAll: boolean): Promise<SuspensionOutcome>;
+    /**
      * Removes what the signed-in account published of a document: exactly
      * `revision`, or every revision it published when `revision` is
      * `null`. Revisions co-authors published stay. Rejects with code
@@ -2311,6 +2398,11 @@ export class CrispServer {
      * status 404 when there is nothing to remove.
      */
     unpublish(doc_id: string, revision?: string | null): Promise<void>;
+    /**
+     * Lifts an account's suspension; what was taken down with it stays
+     * down. Rejects with status 404 when it is not suspended.
+     */
+    unsuspendAccount(usrId: string): Promise<void>;
     /**
      * Reads how much the signed-in account stores against its quotas.
      */
@@ -2603,6 +2695,7 @@ export interface InitOutput {
     readonly bundle_verifyWithRevocations: (a: number, b: any, c: any, d: number) => [number, number, number];
     readonly bundle_view: (a: number, b: number, c: any) => [number, number, number];
     readonly coreInfo: () => [number, number, number];
+    readonly crispserver_accounts: (a: number, b: number, c: number) => any;
     readonly crispserver_approveDevice: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly crispserver_browse: (a: number, b: number, c: number) => any;
     readonly crispserver_challenge: (a: number, b: number, c: number) => any;
@@ -2625,7 +2718,9 @@ export interface InitOutput {
     readonly crispserver_search: (a: number, b: any) => any;
     readonly crispserver_setToken: (a: number, b: number, c: number) => void;
     readonly crispserver_suggestIngredient: (a: number, b: any) => any;
+    readonly crispserver_suspendAccount: (a: number, b: number, c: number, d: any, e: number) => any;
     readonly crispserver_unpublish: (a: number, b: number, c: number, d: number, e: number) => any;
+    readonly crispserver_unsuspendAccount: (a: number, b: number, c: number) => any;
     readonly crispserver_usage: (a: number) => any;
     readonly densityAlternative: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
     readonly formatNumber: (a: any, b: any) => [number, number, number, number];
