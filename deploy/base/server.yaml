@@ -29,10 +29,26 @@ spec:
         - name: server
           image: ghcr.io/justin13888/crisp-server
           envFrom:
-            - secretRef:
-                name: crisp-server
             - configMapRef:
                 name: crisp-server
+          # Secrets are files, never variables: a process's environment is
+          # readable in /proc and inherited by its children. A file here is
+          # named after its key in the Secret, and an empty one counts as unset.
+          env:
+            - name: CRISP_DATABASE_URL_FILE
+              value: /run/secrets/crisp/CRISP_DATABASE_URL
+            - name: CRISP_PLATFORM_SEED_FILE
+              value: /run/secrets/crisp/CRISP_PLATFORM_SEED
+            - name: CRISP_PLATFORM_RETIRED_SEEDS_FILE
+              value: /run/secrets/crisp/CRISP_PLATFORM_RETIRED_SEEDS
+            - name: CRISP_OIDC_CLIENT_SECRET_FILE
+              value: /run/secrets/crisp/CRISP_OIDC_CLIENT_SECRET
+            - name: CRISP_OIDC_CLIENT_KEY_FILE
+              value: /run/secrets/crisp/CRISP_OIDC_CLIENT_KEY
+          volumeMounts:
+            - name: secrets
+              mountPath: /run/secrets/crisp
+              readOnly: true
           ports:
             - name: http
               containerPort: 8080
@@ -64,6 +80,16 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
+      volumes:
+        - name: secrets
+          projected:
+            # A later source replaces an earlier one's file, so the Secret must
+            # come last. Name no `items`: the API server refuses a path twice.
+            sources:
+              - configMap:
+                  name: crisp-server-optional-secrets
+              - secret:
+                  name: crisp-server
 ---
 apiVersion: v1
 kind: Service

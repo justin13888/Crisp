@@ -89,6 +89,8 @@ full path as the command.
 | `CRISP_LIBRARY_DIR` | — | Where `.crisp` files are stored (default `$XDG_DATA_HOME/crisp/library`, else `~/.local/share/crisp/library`) |
 | `CRISP_SERVER_URL` | publishing, searching | A Crisp server, e.g. `https://crisp.example` |
 | `CRISP_SERVER_USERNAME` | publishing, searching | The username your identity is registered under on that server |
+| `CRISP_CLIENT_CERT_PATH` | servers that ask for a client certificate | The [TLS client certificate](#servers-that-ask-for-a-client-certificate) `crisp-mcp` presents: a PEM file with the certificate, then any intermediates |
+| `CRISP_CLIENT_KEY_PATH` | servers that ask for a client certificate | That certificate's private key: an unencrypted PEM file only you can read |
 | `CRISP_DEVICE_KEY_FILE` | — | This machine's device key, made on first need (default `$XDG_DATA_HOME/crisp/device.key`, else `~/.local/share/crisp/device.key`); used only on [servers that sign in through a provider](#servers-that-sign-in-through-a-provider) |
 | `CRISP_DEVICE_NAME` | — | The name you see when you approve this machine, up to 64 characters (default `crisp-mcp on HOSTNAME`) |
 | `CRISP_LOG` / `CRISP_LOG_FORMAT` | — | Log filter (default `info`) / `json` for JSON lines; logs go to stderr |
@@ -134,6 +136,34 @@ The mode is checked on the opened file, so a symlink is judged by the file it
 points to. An inline `CRISP_KEY_PASSPHRASE` has no file to check. Signing
 recipes as you is exactly what this key is for, so treat any client you give
 `crisp-mcp` to as acting in your name.
+
+### Servers that ask for a client certificate
+
+Some private servers sit behind a gateway that asks every client for a TLS
+certificate before it lets any request through. Set `CRISP_CLIENT_CERT_PATH`
+and `CRISP_CLIENT_KEY_PATH`, both or neither, to the certificate your operator
+gave you and its key. `crisp-mcp` presents it only to a server that asks. This
+is separate from your Crisp identity: it gets you to the server, and does not
+sign you in.
+
+With `CRISP_SERVER_URL` set, `crisp-mcp` reads both files when it starts, and
+exits with an error naming the variable when a file is missing or is not PEM,
+when the key grants its group or other users any read or write permission, or
+when the key is not the certificate's.
+
+When the server refuses the certificate, `crisp-mcp` reads the files again and
+repeats the request once, so a renewed short-lived certificate needs no
+restart. If the server still refuses it, the error gives the server's reason.
+A server that hangs up as it refuses can cut that reason off, most often while
+a publish is still sending its recipe. `crisp-mcp` then reads the files again
+but does not repeat the publish, because a lost connection does not prove that
+the server never acted on it. The publish fails with a connection error: try it
+again, and it presents the renewed certificate.
+When a server asks for a certificate and none is set, the error says so and
+names the two variables. This holds for a gateway that refuses in the TLS
+handshake. One that completes the handshake and then answers with an HTTP
+error, as nginx does with a 400, is reported by that status, and needs a
+restart to pick up a renewed certificate.
 
 ### Servers that sign in through a provider
 

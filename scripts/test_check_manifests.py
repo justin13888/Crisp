@@ -106,6 +106,62 @@ class Violations(unittest.TestCase):
         self.resources["config"]["data"]["CRISP_PLATFORM_SEED"] = "07"
         self.assert_only("Secret leak", "CRISP_PLATFORM_SEED: a secret")
 
+    def test_a_config_map_may_name_a_secret_s_file_or_default_it_to_empty(self) -> None:
+        data = self.resources["config"]["data"]
+        data["CRISP_PLATFORM_SEED_FILE"] = "/run/secrets/crisp/CRISP_PLATFORM_SEED"
+        data["CRISP_PLATFORM_RETIRED_SEEDS"] = ""
+        self.assert_only()
+        data["CRISP_PLATFORM_RETIRED_SEEDS"] = "07@1"
+        other = {"kind": "ConfigMap", "metadata": {"name": "other"}}
+        self.resources["other"] = {**other, "data": {"CRISP_PLATFORM_RETIRED_SEEDS": ""}}
+        self.assert_only("CRISP_PLATFORM_RETIRED_SEEDS: a secret")
+
+    def test_a_secret_in_the_environment_is_refused(self) -> None:
+        container = self.pod()["containers"][0]
+        container["envFrom"].append({"secretRef": {"name": "crisp-server"}})
+        self.assert_only("has a secret in its environment")
+        container["envFrom"].pop()
+        reference = {"secretKeyRef": {"name": "crisp-server", "key": "k"}}
+        container["env"] = [{"name": "K", "valueFrom": reference}]
+        self.assert_only("has a secret in its environment")
+
+    def test_a_secret_written_into_the_environment_is_refused(self) -> None:
+        variable = {"name": "CRISP_OIDC_CLIENT_KEY", "value": "07"}
+        self.pod()["containers"][0]["env"] = [variable]
+        self.assert_only("has a secret in its environment")
+        variable["name"] = "CRISP_PLATFORM_SEED"
+        self.assert_only("has a secret in its environment")
+        variable["value"] = ""
+        self.assert_only()
+        variable["name"] = "CRISP_PLATFORM_SEED_FILE"
+        variable["value"] = "/run/secrets/crisp/CRISP_PLATFORM_SEED"
+        self.assert_only()
+
+    def test_a_secret_is_mounted_read_only_over_its_defaults(self) -> None:
+        sources = [{"configMap": {"name": "config"}}, {"secret": {"name": "crisp-server"}}]
+        self.pod()["volumes"] = [{"name": "secrets", "projected": {"sources": sources}}]
+        mount = {"name": "secrets", "mountPath": "/run/secrets/crisp", "readOnly": True}
+        self.pod()["containers"][0]["volumeMounts"] = [mount]
+        self.assert_only()
+        del mount["readOnly"]
+        self.assert_only("mounts secrets writable")
+        mount["readOnly"] = True
+        sources.reverse()
+        self.assert_only("may replace a Secret's files")
+        sources.reverse()
+        sources[0]["configMap"]["name"] = "absent"
+        self.assert_only("secrets: ConfigMap absent is not rendered")
+
+    def test_the_operator_s_database_is_reached_over_tls(self) -> None:
+        volume = {"name": "database", "secret": {"secretName": "crisp-db-app"}}
+        self.pod()["volumes"] = [volume]
+        self.assert_only("without TLS")
+        env = [{"name": "PGSSLMODE", "value": "prefer"}]
+        self.pod()["containers"][0]["env"] = env
+        self.assert_only("without TLS")
+        env[0]["value"] = "require"
+        self.assert_only()
+
     def test_root_is_refused_however_it_is_reached(self) -> None:
         self.pod()["securityContext"]["runAsUser"] = 0
         self.assert_only("may run as root")

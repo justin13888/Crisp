@@ -30,9 +30,10 @@ PostgreSQL is reachable only from the cluster.
 
 | Asset | Why it matters |
 | --- | --- |
-| Platform endorsement key (`CRISP_PLATFORM_SEED`) | Signs every endorsement and every key-set and revocation-list signature; its `usr…` id is the login audience. Whoever holds it speaks as the server. |
+| Platform endorsement key (`CRISP_PLATFORM_SEED_FILE`) | Signs every endorsement and every key-set and revocation-list signature; its `usr…` id is the login audience. Whoever holds it speaks as the server. |
 | Account sessions | A bearer token publishes, unpublishes, and deletes as its account. |
-| OpenID Connect client secret (`CRISP_OIDC_CLIENT_SECRET`) | Lets its holder redeem this server's authorization codes at the provider, though not without the PKCE verifier only the server has. |
+| OpenID Connect client secret (`CRISP_OIDC_CLIENT_SECRET_FILE`) | Lets its holder redeem this server's authorization codes at the provider, though not without the PKCE verifier only the server has. |
+| OpenID Connect client key (`CRISP_OIDC_CLIENT_KEY_FILE`), in place of that secret | The same, for its holder. Unlike the secret it is never sent: the provider holds only the public half. |
 | Identity keys | A cook's seed signs their recipes and logins. It never reaches the server; the client stores it wrapped in a key file (spec §8.6). |
 | Agent device keys | With the identity key, one signs an agent in to a private server. It stays on the agent's machine in a file only its user can read. |
 | Stored bundles and the index | What the server is for; also what quotas bound and backups protect. |
@@ -64,7 +65,7 @@ PostgreSQL is reachable only from the cluster.
 
 | Threat | Mitigation |
 | --- | --- |
-| Seed read from the cluster or a backup | A Kubernetes Secret readable only by the operators who deploy, never in the database, never logged (`Debug` omits it); custody rules in [Platform key custody](deployment.md#platform-key-custody). |
+| Seed read from the cluster or a backup | A Kubernetes Secret readable only by the operators who deploy, mounted as a read-only file so it is not in the server's environment ([Secrets](deployment.md#secrets-and-configuration)), never in the database, never logged (`Debug` omits it); custody rules in [Platform key custody](deployment.md#platform-key-custody). |
 | A leaked key endorses arbitrary bundles, backdated into its window | Compromise runbook: the key leaves the trusted set entirely (spec §8.4); a key set it signs proves nothing, so clients must re-pin by hand. |
 | A server swaps its key without the cook noticing | Clients pin the key set per server and accept a change only when a current pinned key signed it (spec §8.5). |
 | A retired key that leaked revokes everything | Only a key pinned as current may sign a revocation list (spec §8.8). |
@@ -102,6 +103,9 @@ These apply where `CRISP_OIDC_ISSUER` or `CRISP_READ_ACCESS=accounts` is set
 | A stolen key file, or a stolen provider password, signs in | A session needs both: the provider's login and the key's signature over a fresh challenge. The key-only routes are refused 403 `oidc_required`. |
 | A forged or substituted ID token | Signature, `iss`, `aud`, `azp`, `exp`, `iat`, and `nonce` are checked. Algorithms are an allowlist (Ed25519, ES256, PS256, RS256, ML-DSA-65); `none` and every HMAC are refused, and a key verifies only its own algorithm. |
 | A stolen authorization code | The server is a confidential client and uses PKCE (S256); the login's `state` is consumed before the code is sent, so a callback works once. |
+| A login's parameters are read or changed in the browser | With a client key they are pushed to the provider over an authenticated request (PAR), and the browser carries only a reference. Without one, `state`, `nonce`, and PKCE catch a change, but the parameters are visible in the URL. |
+| A client assertion is captured and replayed | It names the provider as its only audience, carries a fresh `jti`, and expires after a minute. The code exchange also carries a DPoP proof by a key made for that login, and Crisp keeps no token. |
+| A mix-up: another provider's answer is passed off as this one's | A callback whose `iss` names another issuer is refused before its code is sent. One without `iss` is refused too where the provider's discovery document sets `authorization_response_iss_parameter_supported` (RFC 9207), and always where the server has a client key. |
 | Login cross-site request forgery: a victim finishes the attacker's login | The one-time code the web app receives is good only with a verifier the server gave to the browser that began that login, and only together with the key's signature. |
 | The one-time code leaks | It is in the URL fragment, which is sent to no server, is removed from the address bar on arrival, works once, and expires in five minutes. The provider's own tokens never leave the server. |
 | The callback as an open redirect | It returns only to the page named at the start, which must be on the redirect URL's origin or in `CRISP_ALLOWED_ORIGINS`. |
@@ -201,4 +205,4 @@ Each area below was read in the code, not inferred from documentation.
 | Rate limiting behind the ingress (`server/src/limits.rs`) | Sound when `CRISP_TRUSTED_PROXIES` is set; documented as required, and start-up warns when it is not. |
 | Key pinning, rotation, and revocation (`core/src/verify/keyset.rs`, `core/src/verify/revocation.rs`) | Sound; trust on first use is the accepted residual risk. |
 | Web client storage of tokens and keys (`client/src/lib/store/`) | **Finding, fixed in #92:** the client sent no Content-Security-Policy, so nothing limited what script could read the token store. It now runs under one that admits script only from its own origin, as a `<meta>` tag in the build and a header with `frame-ancestors 'none'` from the host ([Serving the web client](deployment.md#serving-the-web-client)). |
-| Web client use of revocations (`client/src/lib/library.ts`) | **Gap:** the client does not yet fetch or apply revocation lists — #91. |
+| Web client use of revocations (`client/src/lib/servers.tsx`, `client/src/lib/pins.ts`, `client/src/lib/library.ts`) | **Gap, closed in #93:** the client did not fetch or apply revocation lists. It now fetches the selected server's list each time it connects, accepts it only when a current pinned key signed it, and keeps what it accepted when a later list is refused, missing, or omits entries. Every file it opens or lists is checked against each known server's keys and held revocations; the recipe page and library cards give a withdrawn endorsement its own badge, while import results show it only as signed by its author. A list that cannot be fetched or is refused leaves only a warning in the client's log. A validly signed list that omits revocations, or an older one replayed, goes undetected: held entries stay, but the client neither learns of the omitted ones nor warns. A server that is not selected is not asked. |

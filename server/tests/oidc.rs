@@ -286,6 +286,58 @@ async fn a_declined_login_says_so_and_another_issuers_answer_is_refused() {
 }
 
 #[tokio::test]
+async fn a_callback_without_iss_is_refused_only_where_the_provider_promises_one() {
+    for (promised, iss, trusted) in [
+        (false, None, true),
+        (false, Some(ISSUER), true),
+        (true, None, false),
+        (true, Some(ISSUER), true),
+        (true, Some("https://evil.example"), false),
+        (true, Some(""), false),
+    ] {
+        let world = World::new();
+        if promised {
+            world.provider.promise_iss();
+        }
+        let case = format!("promised: {promised}, iss: {iss:?}");
+        for declined in [false, true] {
+            let url = world.start().await;
+            let mut query = world.provider.approve(&url, "ada", None, &unchanged);
+            if declined {
+                query[1] = ("error".to_owned(), "access_denied".to_owned());
+            }
+            query.extend(iss.map(|iss| ("iss".to_owned(), iss.to_owned())));
+            let fragment = world.finish(&query).await;
+            match (trusted, declined) {
+                (false, _) => assert_eq!(fragment, "oidc_error=failed", "{case}"),
+                (true, true) => assert_eq!(fragment, "oidc_error=denied", "{case}"),
+                (true, false) => assert!(fragment.starts_with("oidc_code="), "{case}"),
+            }
+        }
+        // A code that may be another provider's is never sent to ours.
+        let sent = world.provider.count("/token");
+        assert_eq!(sent, usize::from(trusted), "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_callback_without_iss_is_not_trusted_while_the_metadata_cannot_be_read() {
+    let mut world = World::new();
+    world.provider.promise_iss();
+    let url = world.start().await;
+    let query = world.provider.approve(&url, "ada", None, &unchanged);
+    // The browser returns to a replica that has not read the metadata yet.
+    world.harness.client = support::client(
+        oidc_config(),
+        std::sync::Arc::clone(&world.harness.storage) as _,
+        std::sync::Arc::clone(&world.provider),
+    );
+    world.provider.set_down(true);
+    assert_eq!(world.finish(&query).await, "oidc_error=unavailable");
+    assert_eq!(world.provider.count("/token"), 0);
+}
+
+#[tokio::test]
 async fn a_login_starts_only_for_the_web_app() {
     let world = World::new();
     let body = json!({ "return_to": "https://evil.example/" });

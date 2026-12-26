@@ -37,7 +37,7 @@ test:
 file-size:
     python3 -B scripts/check-file-size.py
 
-# Test the file-size and manifest gates themselves
+# Test the file-size, manifest, and Dockerfile gates themselves
 file-size-test:
     python3 -B -m unittest discover -s scripts
 
@@ -89,6 +89,10 @@ wasm-test:
 # --- Container images (podman, or docker with CONTAINER_ENGINE=docker) ---
 
 container_engine := env("CONTAINER_ENGINE", "podman")
+
+# Check that every Dockerfile pins its base images by digest
+dockerfiles-check:
+    python3 -B scripts/check_dockerfiles.py
 
 # Build the crisp-server image
 image-server:

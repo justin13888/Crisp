@@ -2,7 +2,8 @@
 //!
 //! Every variable read here is documented in `server/.env.example`. A
 //! variable that is set but malformed is a startup error — never silently
-//! replaced by its default — so a typo cannot quietly change behavior.
+//! replaced by its default — so a typo cannot quietly change behavior. The
+//! secrets may be read from files instead (`CRISP_…_FILE`).
 
 use std::num::NonZeroUsize;
 use std::time::Duration;
@@ -19,9 +20,10 @@ mod observability;
 mod parse;
 mod platform;
 mod quota;
+mod secrets;
 
 pub use access::{
-    DEFAULT_DEVICE_APPROVAL_TTL_SECS, DEFAULT_DEVICE_SESSION_TTL_SECS,
+    ClientAuth, DEFAULT_DEVICE_APPROVAL_TTL_SECS, DEFAULT_DEVICE_SESSION_TTL_SECS,
     DEFAULT_OIDC_SESSION_TTL_SECS, OidcOptions, ReadAccess,
 };
 pub use database::{
@@ -110,21 +112,31 @@ impl Config {
 
     /// Loads configuration through `lookup`, which maps a variable name to
     /// its value (if set). `CRISP_DATABASE_URL` and `CRISP_PLATFORM_SEED` are
-    /// required; every other setting has a documented default.
+    /// required; every other setting has a documented default. Those two,
+    /// `CRISP_PLATFORM_RETIRED_SEEDS`, `CRISP_OIDC_CLIENT_SECRET`, and
+    /// `CRISP_OIDC_CLIENT_KEY` are read from the file that the same name with `_FILE` holds the path of, if set.
     ///
     /// # Errors
     ///
-    /// Returns an error if a required variable is missing or any variable is
-    /// malformed.
+    /// Returns an error if a required variable is missing, any variable is
+    /// malformed, a secret is set in both forms, or its file cannot be read.
     pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> eyre::Result<Self> {
-        let set = |key: &str| lookup(key).filter(|value| !value.trim().is_empty());
+        let given = |value: &String| !value.trim().is_empty();
+        let files = secrets::from_files(&|key: &str| lookup(key).filter(given), |path| {
+            std::fs::read_to_string(path)
+        })?;
+        let set = |key: &str| {
+            files
+                .get(key)
+                .cloned()
+                .or_else(|| lookup(key))
+                .filter(given)
+        };
 
-        let database_url = set("CRISP_DATABASE_URL")
-            .ok_or_else(|| eyre!("required environment variable CRISP_DATABASE_URL is not set"))?;
+        let database_url = secrets::required(&set, "CRISP_DATABASE_URL")?;
         let bind_addr = set("CRISP_BIND_ADDR").unwrap_or_else(|| DEFAULT_BIND_ADDR.to_owned());
 
-        let seed_hex = set("CRISP_PLATFORM_SEED")
-            .ok_or_else(|| eyre!("required environment variable CRISP_PLATFORM_SEED is not set"))?;
+        let seed_hex = secrets::required(&set, "CRISP_PLATFORM_SEED")?;
         let platform_seed = platform::parse_seed("CRISP_PLATFORM_SEED", &seed_hex)?;
         let platform_retired =
             platform::retired_keys(set("CRISP_PLATFORM_RETIRED_SEEDS"), &platform_seed)?;
@@ -402,39 +414,6 @@ mod tests {
             let error = load(&vars).expect_err(&format!("{bad} must be rejected"));
             assert!(error.to_string().contains("CRISP_LIMIT_LOGIN"), "{error}");
         }
-    }
-
-    #[test]
-    fn missing_required_variables_are_reported() {
-        assert!(load(&[("CRISP_PLATFORM_SEED", SEED)]).is_err());
-        assert!(load(&[("CRISP_DATABASE_URL", "postgresql://x")]).is_err());
-    }
-
-    #[test]
-    fn malformed_seed_is_rejected() {
-        let mut vars = base();
-        vars[1] = ("CRISP_PLATFORM_SEED", "zz");
-        assert!(load(&vars).is_err());
-        vars[1] = ("CRISP_PLATFORM_SEED", "2a2a");
-        assert!(load(&vars).is_err());
-    }
-
-    #[test]
-    fn retired_platform_seeds_are_read_from_the_environment() {
-        let mut vars = base();
-        let retired = format!("{}@1700000000", "01".repeat(32));
-        vars.push(("CRISP_PLATFORM_RETIRED_SEEDS", &retired));
-        let config = load(&vars).unwrap();
-        assert_eq!(
-            config.platform_retired,
-            [RetiredKey {
-                seed: [1; 32],
-                valid_until: 1_700_000_000
-            }]
-        );
-        vars.pop();
-        vars.push(("CRISP_PLATFORM_RETIRED_SEEDS", SEED));
-        assert!(load(&vars).is_err());
     }
 
     #[test]

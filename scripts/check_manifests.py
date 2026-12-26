@@ -163,32 +163,87 @@ def _hostnames(resources: Sequence[Resource]) -> Iterator[str]:
         yield from (listener["hostname"] for listener in gateway["spec"]["listeners"])
 
 
+def _holds_secret(name: str, value: str) -> bool:
+    """Whether a setting's own value is a secret, judged by its name."""
+    # A path is no secret, and an empty value is only the default for a key the
+    # Secret may leave out.
+    if not value or name.endswith("_FILE"):
+        return False
+    return re.search(r"SECRET|SEED|PASSWORD|DATABASE_URL|CLIENT_KEY", name) is not None
+
+
 def _privacy_violations(resources: Sequence[Resource]) -> Iterator[str]:
     settings: dict[str, str] = {}
     for config in _kind(resources, "ConfigMap"):
-        settings.update(config.get("data", {}))
+        data = config.get("data", {})
+        settings.update(data)
+        for name, value in data.items():
+            if _holds_secret(name, value):
+                yield f"{name}: a secret in a ConfigMap"
     if settings.get("CRISP_READ_ACCESS") != "accounts":
         yield "CRISP_READ_ACCESS: anyone may read"
     for name in ("CRISP_OIDC_ISSUER", "CRISP_OIDC_CLIENT_ID", "CRISP_OIDC_REDIRECT_URL"):
         if not settings.get(name):
             yield f"{name}: not set, so sign-in does not go through the provider"
-    for name in settings:
-        if re.search(r"SECRET|SEED|PASSWORD|DATABASE_URL", name):
-            yield f"{name}: a secret in a ConfigMap"
     public = urlsplit(settings.get("CRISP_OIDC_REDIRECT_URL", "")).hostname
     for host in sorted(set(_hostnames(resources))):
         if host != public:
             yield f"{host}: routed, but CRISP_OIDC_REDIRECT_URL names {public}"
 
 
+def _sources(volume: Resource) -> list[Resource]:
+    """What a volume's files come from, in the order they are written."""
+    return volume.get("projected", {}).get("sources", [volume])
+
+
+def _secret_violations(resources: Sequence[Resource]) -> Iterator[str]:
+    """Secrets reach a pod only as read-only files."""
+    for deployment in _kind(resources, "Deployment"):
+        name = deployment["metadata"]["name"]
+        pod = deployment["spec"]["template"]["spec"]
+        secret_volumes = set()
+        operator_database = False
+        for volume in pod.get("volumes", []):
+            kinds = ["secret" if "secret" in source else "other" for source in _sources(volume)]
+            if "secret" in kinds:
+                secret_volumes.add(volume["name"])
+                if kinds[-1] != "secret":
+                    yield f"{name}: volume {volume['name']} may replace a Secret's files"
+            operator_database |= volume.get("secret", {}).get("secretName") == "crisp-db-app"
+        for container in pod["containers"] + pod.get("initContainers", []):
+            label = f"{name}/{container['name']}"
+            env = container.get("env", [])
+            if any("secretRef" in source for source in container.get("envFrom", [])) or any(
+                "secretKeyRef" in variable.get("valueFrom", {})
+                or _holds_secret(variable["name"], variable.get("value", ""))
+                for variable in env
+            ):
+                yield f"{label}: has a secret in its environment"
+            for mount in container.get("volumeMounts", []):
+                if mount["name"] in secret_volumes and mount.get("readOnly") is not True:
+                    yield f"{label}: mounts {mount['name']} writable"
+            # The URL CloudNativePG writes does not ask for TLS by itself.
+            if operator_database and {"name": "PGSSLMODE", "value": "require"} not in env:
+                yield f"{label}: may reach its database without TLS"
+
+
 def _reference_violations(resources: Sequence[Resource]) -> Iterator[str]:
     configs = {config["metadata"]["name"] for config in _kind(resources, "ConfigMap")}
     for deployment in _kind(resources, "Deployment"):
-        for container in deployment["spec"]["template"]["spec"]["containers"]:
-            for source in container.get("envFrom", []):
-                name = source.get("configMapRef", {}).get("name")
-                if name is not None and name not in configs:
-                    yield f"{container['name']}: ConfigMap {name} is not rendered"
+        pod = deployment["spec"]["template"]["spec"]
+        used = [
+            (container["name"], source.get("configMapRef", {}).get("name"))
+            for container in pod["containers"]
+            for source in container.get("envFrom", [])
+        ]
+        used += [
+            (volume["name"], source.get("configMap", {}).get("name"))
+            for volume in pod.get("volumes", [])
+            for source in _sources(volume)
+        ]
+        for user, name in used:
+            if name is not None and name not in configs:
+                yield f"{user}: ConfigMap {name} is not rendered"
 
 
 def violations(resources: Sequence[Resource]) -> list[str]:
@@ -200,6 +255,7 @@ def violations(resources: Sequence[Resource]) -> list[str]:
         _exposure_violations,
         _network_violations,
         _privacy_violations,
+        _secret_violations,
         _reference_violations,
     ):
         found.extend(rule(resources))

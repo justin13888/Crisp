@@ -266,13 +266,19 @@ impl Answer {
         nonce: String,
         pkce_verifier: String,
     ) -> Result<LinkedSubject, Failure> {
-        // RFC 9207: a code minted by another provider is not sent to ours.
-        if self
-            .issuer
-            .is_some_and(|issuer| issuer != provider.issuer())
-        {
-            tracing::warn!("oidc callback names another issuer; refusing");
-            return Err(Failure::Failed);
+        // RFC 9207: a code minted by another provider is not sent to ours,
+        // and another provider's error is not taken for ours.
+        let issuer = self.issuer.as_deref();
+        match provider.may_have_sent(issuer).await {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::warn!(?issuer, "oidc callback does not name our issuer; refusing");
+                return Err(Failure::Failed);
+            }
+            Err(error) => {
+                tracing::error!(%error, "oidc callback names no issuer; cannot check it");
+                return Err(Failure::Unavailable);
+            }
         }
         let Some(code) = self.code else {
             let error = self.error.unwrap_or_default();
@@ -307,13 +313,14 @@ mod tests {
     use openidconnect::{ClientId, ClientSecret, IssuerUrl, RedirectUrl};
 
     use super::*;
+    use crate::config::ClientAuth;
 
     #[test]
     fn a_login_returns_only_to_the_web_app() {
         let oidc = OidcOptions {
             issuer: IssuerUrl::new("https://id.example".into()).unwrap(),
             client_id: ClientId::new("crisp".into()),
-            client_secret: ClientSecret::new("s".into()),
+            client_auth: ClientAuth::Secret(ClientSecret::new("s".into())),
             redirect_url: RedirectUrl::new(
                 "https://crisp.example/api/v1/auth/oidc/callback".into(),
             )

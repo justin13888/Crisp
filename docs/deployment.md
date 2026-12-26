@@ -32,7 +32,7 @@ Internet ──TLS──▶ ingress controller ──HTTP/1.1──▶ Service c
   boot migrations are serialised by an advisory lock. See
   [Scaling](#scaling).
 - **PostgreSQL outside the server's pod**: a managed instance (RDS, Cloud SQL,
-  Neon, …) with `sslmode=require` in `CRISP_DATABASE_URL`, or a cluster run by
+  Neon, …) with `sslmode=require` in its URL, or a cluster run by
   an operator such as CloudNativePG. Use its point-in-time recovery alongside
   the logical [backups](#backups) below.
 - **Only the ingress controller reaches the API port**, enforced by a
@@ -105,7 +105,8 @@ Each HTTP/1.1 connection carries one request at a time, so
 - An ingress controller (Traefik 3.5 or later for the component in `deploy/`)
   or a Gateway API implementation, with certificates (e.g. cert-manager with
   ACME), and a DNS name.
-- PostgreSQL 17, reachable from the `crisp` namespace, or the
+- PostgreSQL 17 or 18, the major versions the server is tested on, reachable
+  from the `crisp` namespace, or the
   [CloudNativePG](https://cloudnative-pg.io) operator and its
   [Barman Cloud plugin](https://cloudnative-pg.io/plugin-barman-cloud/) (which
   needs cert-manager), both in the `cnpg-system` namespace, to run one.
@@ -117,10 +118,29 @@ Each HTTP/1.1 connection carries one request at a time, so
 
 ## Secrets and configuration
 
-The server is configured entirely through environment variables, in the
-`crisp` namespace: the two secrets in a Secret, everything else in a
-ConfigMap. The full variable list is in the
+The server reads its secrets from files and everything else from environment
+variables. In the `crisp` namespace the secrets are in a Secret, mounted as
+files, and the rest is in a ConfigMap. The full variable list is in the
 [README](../README.md#server-configuration).
+
+| The file named by | Instead of the variable |
+| --- | --- |
+| `CRISP_DATABASE_URL_FILE` | `CRISP_DATABASE_URL` |
+| `CRISP_PLATFORM_SEED_FILE` | `CRISP_PLATFORM_SEED` |
+| `CRISP_PLATFORM_RETIRED_SEEDS_FILE` | `CRISP_PLATFORM_RETIRED_SEEDS` |
+| `CRISP_OIDC_CLIENT_SECRET_FILE` | `CRISP_OIDC_CLIENT_SECRET` |
+| `CRISP_OIDC_CLIENT_KEY_FILE` | `CRISP_OIDC_CLIENT_KEY` |
+
+Use the files on any deployment. A process's environment is readable in
+`/proc/<pid>/environ` by anything running as the same user, is inherited by
+every child process, and ends up in crash reports and debugging output. The
+server reads each file once, at startup, and ignores one trailing newline. An
+empty file counts as unset. It refuses to start when both forms of a secret are
+set, or when a file it is given cannot be read.
+
+[`deploy/base`](../deploy/base/server.yaml) sets all five and mounts the Secret
+read-only at `/run/secrets/crisp`. The keys below keep the variables' names,
+and each becomes the file of that name.
 
 **The Secret**, named `crisp-server`, holds:
 
@@ -128,6 +148,7 @@ ConfigMap. The full variable list is in the
 | --- | --- |
 | `CRISP_PLATFORM_SEED` | always |
 | `CRISP_OIDC_CLIENT_SECRET` | on a [private server](#private-servers), which `deploy/` is unless you change it |
+| `CRISP_OIDC_CLIENT_KEY` | instead of the client secret, for a provider that [enforces FAPI 2.0](#signing-in-with-a-client-key) |
 | `CRISP_DATABASE_URL` | unless the `cloudnative-pg` component supplies the database |
 | `CRISP_PLATFORM_RETIRED_SEEDS` | during a [rotation](#rotation-policy) |
 
@@ -145,7 +166,14 @@ kubectl -n crisp create secret generic crisp-server --from-env-file=<(
 unset seed client url
 ```
 
-Press Enter at the last prompt when CloudNativePG runs the database.
+Press Enter at the last prompt when CloudNativePG runs the database. Its
+component mounts the URL the operator writes instead, and has the server
+require TLS.
+
+The keys that are not always there, `CRISP_OIDC_CLIENT_SECRET`,
+`CRISP_OIDC_CLIENT_KEY`, and `CRISP_PLATFORM_RETIRED_SEEDS`, may be left out:
+the base puts an empty file where the Secret has none. The Secret itself must
+exist, or the pods wait in `ContainerCreating`.
 
 Restrict `get`/`list` on Secrets in the namespace to the operators who can
 deploy (anyone who can read the Secret, or exec into the pod, holds the
@@ -172,8 +200,8 @@ A **public** server sets `CRISP_READ_ACCESS=public`, and these three as well
 
 To let anyone register there, also remove the three `CRISP_OIDC_*` values, by
 setting each to nothing (`CRISP_OIDC_ISSUER=`), and leave the client secret
-out of the Secret. `just manifests-check` reports both changes on an overlay
-of yours, because it holds every overlay to being private.
+or key out of the Secret. `just manifests-check` reports both changes on an
+overlay of yours, because it holds every overlay to being private.
 
 Notes:
 
@@ -271,25 +299,25 @@ authorization code flow with PKCE, and give it:
 | --- | --- |
 | Redirect URL | `https://crisp.example.com/api/v1/auth/oidc/callback`, also in `CRISP_OIDC_REDIRECT_URL` |
 | Back-channel logout URL | `https://crisp.example.com/api/v1/auth/oidc/backchannel-logout` |
-| Client authentication | `client_secret_basic` or `client_secret_post` |
+| Client authentication | `client_secret_basic` or `client_secret_post`; or `private_key_jwt` with a [client key](#signing-in-with-a-client-key) |
 | ID and logout token signatures | RS256, PS256, ES256, EdDSA (Ed25519), or ML-DSA-65 (RFC 9964) |
 
-A provider that enforces FAPI 2.0 for this client is not supported yet: Crisp
-authenticates with a client secret and sends no pushed authorization request.
 Without back-channel logout at the provider, leave that URL out: a logout there
 then ends no Crisp session, and each lasts until it expires.
 
 For Zitadel, the [walkthrough](#a-private-server-step-by-step) has each step.
 Then set `CRISP_OIDC_ISSUER`, exactly as the provider's discovery document
 spells it, `CRISP_OIDC_CLIENT_ID`, and `CRISP_OIDC_REDIRECT_URL` in the
-ConfigMap and `CRISP_OIDC_CLIENT_SECRET` in the Secret. Both URLs must be
+ConfigMap and `CRISP_OIDC_CLIENT_SECRET` in the Secret, or
+`CRISP_OIDC_CLIENT_KEY` in its place. Both URLs must be
 `https`, except on a loopback address. A web client on another origin than
 the redirect URL must be listed in `CRISP_ALLOWED_ORIGINS`: a sign-in returns
 the browser only to one of those.
 
-The pod must reach the provider over HTTPS for discovery, its keys, and the
-code exchange, and the provider must reach the logout URL through the
-ingress. Allow both where a NetworkPolicy or firewall is in the way.
+The pod must reach the provider over HTTPS for discovery, its keys, the code
+exchange, and pushed requests where it has a client key. The provider must
+reach the logout URL through the ingress. Allow both where a NetworkPolicy or
+firewall is in the way.
 
 What to expect:
 
@@ -316,6 +344,49 @@ What to expect:
   through the provider for 30 days (`CRISP_DEVICE_APPROVAL_TTL_SECS`). To stop
   the agents of a user you removed from the provider sooner, suspend the
   account ([how](#removing-someone)), which needs an administrator.
+
+### Signing in with a client key
+
+A provider that enforces FAPI 2.0 takes no client secret. Give the server an
+Ed25519 key instead, and leave the secret unset; it refuses to start with both.
+
+1. Generate the key, and put it in the Secret as `CRISP_OIDC_CLIENT_KEY`:
+
+   ```bash
+   openssl genpkey -algorithm ed25519 -outform DER | base64 -w0
+   ```
+
+2. Register the public half at the provider, for `private_key_jwt`. The server
+   logs it as a JWK at startup, with its thumbprint, so start the server once
+   to read it:
+
+   ```bash
+   kubectl -n crisp logs deployment/crisp-server | grep 'register this public key'
+   ```
+
+The server then signs a one-minute assertion for each request instead of
+sending a secret, pushes the login's parameters to the provider so that the
+browser carries only a reference to them (PAR), proves possession of a
+throwaway key when it exchanges the code (DPoP), and refuses a callback that
+does not name the issuer (`iss`).
+
+The provider's discovery document must list:
+
+| Field | Value |
+| --- | --- |
+| `token_endpoint_auth_methods_supported` | `private_key_jwt` |
+| `token_endpoint_auth_signing_alg_values_supported` | `EdDSA` |
+| `dpop_signing_alg_values_supported` | `EdDSA` |
+| `pushed_authorization_request_endpoint` | the endpoint's URL |
+
+The server refuses to start where one is missing, and names it. If the provider
+is down at that moment the server starts anyway, and checks at the next sign-in
+instead. A provider that accepts only ES256 or PS256 from its clients does not
+work with a client key. Client authentication by TLS certificate and tokens
+bound to one are not supported.
+
+To replace the key, register the new one beside the old one, change the Secret,
+restart the server, and then remove the old one at the provider.
 
 ## A private server, step by step
 
@@ -390,9 +461,8 @@ works too: for a Gateway API one and a database of your own, copy
    Store the platform seed outside the cluster too
    ([Platform key custody](#platform-key-custody)).
 
-4. **Apply it**, and wait. The server's pods report
-   `CreateContainerConfigError` until CloudNativePG has made the database and
-   written its Secret:
+4. **Apply it**, and wait. The server's pods stay in `ContainerCreating` until
+   CloudNativePG has made the database and written its Secret:
 
    ```bash
    kubectl apply -k deploy/overlays/mine
@@ -533,12 +603,13 @@ bodies a little over 16 MiB.
 `ghcr.io/justin13888/crisp-server` and `ghcr.io/justin13888/crisp-web`, and the
 overlay's `images` names the release to run. Deploy a pinned tag or digest,
 never `latest`. To build your own instead, from a release tag with the
-repository root as the context (`--pull` picks up base-image security fixes):
+repository root as the context (the Dockerfiles pin their base images by
+digest):
 
 ```bash
 git checkout <release tag>
-podman build --pull -f server/Dockerfile -t registry.example.com/crisp-server:1.2.3 .
-podman build --pull -f client/Dockerfile -t registry.example.com/crisp-web:1.2.3 .
+podman build -f server/Dockerfile -t registry.example.com/crisp-server:1.2.3 .
+podman build -f client/Dockerfile -t registry.example.com/crisp-web:1.2.3 .
 podman push registry.example.com/crisp-server:1.2.3
 podman push registry.example.com/crisp-web:1.2.3
 ```
@@ -596,6 +667,44 @@ The `client addresses` line must name the pod CIDR, and the log must hold no
 The image also carries a `HEALTHCHECK` against `GET /api/v1/health`, for
 running it locally with `podman run` or `docker run`; Kubernetes ignores it
 and uses the probes above.
+
+### Verifying a release
+
+The release workflow signs a provenance attestation for both images and for
+each `crisp-mcp` archive. Releases up to `0.1.0-rc.1` have none. With the
+[GitHub CLI](https://cli.github.com/) signed in, check that this repository
+built what you are about to run:
+
+```bash
+gh attestation verify oci://ghcr.io/justin13888/crisp-server:<version> -R justin13888/Crisp
+gh attestation verify oci://ghcr.io/justin13888/crisp-web:<version> -R justin13888/Crisp
+gh attestation verify crisp-mcp-x86_64-unknown-linux-gnu.tar.gz -R justin13888/Crisp
+```
+
+It fails for anything built elsewhere, your own builds included. A tag can
+move after you check it, so deploy the digest the command prints: in the
+overlay's `images`, `digest: sha256:…` in place of `newTag`.
+
+Each image also carries an SBOM, which lists its operating system packages:
+
+```bash
+docker buildx imagetools inspect ghcr.io/justin13888/crisp-server:<version> \
+  --format '{{ json .SBOM.SPDX }}'
+```
+
+The SBOM does not list what is compiled into Crisp itself, so a package's
+absence from it does not mean the release is unaffected by an advisory. Look
+for a Rust crate in `Cargo.lock` (the server, `crisp-mcp`, and the web app's
+engine) and for an npm package in `client/bun.lock` (the web app), both at the
+release's tag:
+
+```bash
+git show v<version>:Cargo.lock | grep -A1 '^name = "<crate>"$'
+git show v<version>:client/bun.lock | grep -F '"<package>@'
+```
+
+Both files cover more than ships, such as test and build tools, so a match
+means the release may be affected.
 
 ## Serving the web client
 
@@ -786,20 +895,21 @@ client, so run one in a throwaway pod in the namespace. This shell function,
 used by the backup and restore below, starts one that reads
 `CRISP_DATABASE_URL` from the Secret; Kubernetes expands `$(CRISP_DATABASE_URL)`
 inside the pod, so the password never reaches the command line or the pod's
-spec:
+spec. Set `image` to your database's major version, `postgres:17-alpine` or
+`postgres:18-alpine`:
 
 ```bash
-# crisp_pg PROGRAM [ARG...]: runs a PostgreSQL 17 client in the namespace
+# crisp_pg PROGRAM [ARG...]: runs a PostgreSQL client in the namespace
 # $CRISP_NS (default crisp), its standard input and output attached here.
 crisp_pg() {
-  local command
+  local command image=postgres:17-alpine   # the database's major version
   command=$(printf '"%s",' "$@"); command="[${command%,}]"
   kubectl -n "${CRISP_NS:-crisp}" run crisp-pg --rm -i --quiet --restart=Never \
-    --image=postgres:17-alpine --overrides='{"apiVersion":"v1","spec":{
+    --image="$image" --overrides='{"apiVersion":"v1","spec":{
       "securityContext":{"runAsNonRoot":true,"runAsUser":70,"seccompProfile":{"type":"RuntimeDefault"}},
-      "containers":[{"name":"crisp-pg","image":"postgres:17-alpine",
+      "containers":[{"name":"crisp-pg","image":"'"$image"'",
         "stdin":true,"stdinOnce":true,"command":'"$command"',
-        "envFrom":[{"secretRef":{"name":"crisp-server"}}],
+        "env":[{"name":"CRISP_DATABASE_URL","valueFrom":{"secretKeyRef":{"name":"crisp-server","key":"CRISP_DATABASE_URL"}}}],
         "securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}'
 }
 ```
@@ -807,7 +917,8 @@ crisp_pg() {
 ```bash
 #!/usr/bin/env bash
 # crisp-backup — run daily from a machine with access to the crisp namespace
-# and a PostgreSQL client of its own (for the pg_restore --list check).
+# and a PostgreSQL client of its own, of the same major version as crisp_pg's
+# (for the pg_restore --list check).
 set -euo pipefail
 source crisp-pg.sh            # the crisp_pg function above
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -997,9 +1108,9 @@ against its requests, and the database's storage, which grows with content.
    ```
 
    If you build the images yourself, build and push them first
-   ([First deployment](#first-deployment)). `build --pull` picks up base-image
-   security fixes, so rebuild and roll out at least monthly even without a
-   release.
+   ([First deployment](#first-deployment)). Base-image security fixes arrive
+   as new digests in the Dockerfiles, so at least monthly, even without a
+   release, copy the current digests from `master`'s, rebuild, and roll out.
 4. Watch the logs (`kubectl -n crisp logs -f deployment/crisp-server`) for the
    migration and `platform endorsement key ready`, and check that the
    `usr_id` in `server-info` is unchanged.
@@ -1012,9 +1123,9 @@ with other servers ([ingredient-index.md](ingredient-index.md#6-suggestions-and-
 **PostgreSQL:** minor versions arrive through the managed provider's or the
 operator's maintenance. For a major version, follow its upgrade procedure, or
 back up, create a database on the new version, point `CRISP_DATABASE_URL` at
-it, and restore ([Database restore](#runbook-database-restore)). Move
-`crisp_pg`'s image to the new major at the same time: `pg_dump` must be at
-least the server's version.
+it, and restore ([Database restore](#runbook-database-restore)). Once
+the backup is taken, move `crisp_pg`'s image and the backup machine's client
+to the new major too: `pg_dump` refuses a server newer than itself.
 
 ## Runbooks
 

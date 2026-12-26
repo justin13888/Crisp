@@ -4,28 +4,22 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use openidconnect::core::{
-    CoreAuthDisplay, CoreAuthPrompt, CoreClaimName, CoreClaimType, CoreClientAuthMethod,
-    CoreErrorResponseType, CoreGenderClaim, CoreGrantType, CoreJweKeyManagementAlgorithm,
-    CoreResponseMode, CoreResponseType, CoreRevocableToken, CoreRevocationErrorResponse,
-    CoreSubjectIdentifierType, CoreTokenIntrospectionResponse, CoreTokenType,
-};
+use openidconnect::core::{CoreClientAuthMethod, CoreResponseType};
 use openidconnect::{
-    AdditionalClaims, AuthType, AuthenticationFlow, AuthorizationCode, ClaimsVerificationError,
-    Client, CsrfToken, EmptyAdditionalProviderMetadata, EmptyExtraTokenFields, EndpointMaybeSet,
-    EndpointNotSet, EndpointSet, IdTokenFields, JsonWebKey as _, Nonce, PkceCodeChallenge,
-    PkceCodeVerifier, ProviderMetadata, RequestTokenError, SignatureVerificationError,
-    StandardErrorResponse, StandardTokenResponse, TokenResponse as _,
+    AuthType, AuthenticationFlow, ClaimsVerificationError, Client, CsrfToken, JsonWebKey as _,
+    Nonce, PkceCodeChallenge, SignatureVerificationError, TokenResponse as _,
 };
-use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 use super::MAX_ID_BYTES;
-use super::keys::{ContentEncryption, ProviderKey, SigningAlg, allowed_algorithms, signing_key};
+use super::exchange::{OidcClient, Redemption, Tokens};
+use super::keys::{allowed_algorithms, signing_key};
 use super::logout::{CLOCK_SKEW_SECS, LogoutToken, Unverified};
-use super::transport::{Http, Transport};
-use crate::config::OidcOptions;
+use super::metadata::{Metadata, Unsupported, push_endpoint};
+use super::par::Pusher;
+use super::transport::{Http, Transport, chain};
+use crate::config::{ClientAuth, OidcOptions};
 use crate::util::now_epoch;
 
 /// How long discovered metadata and keys are used before being read again.
@@ -37,72 +31,14 @@ const KEY_REFRESH_COOLDOWN: Duration = Duration::from_secs(30);
 /// sign-ins during an outage fail at once instead of queueing on a timeout.
 const OUTAGE_COOLDOWN: Duration = Duration::from_secs(5);
 
-/// The ID-token claims Crisp reads beyond the standard ones.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct SessionClaims {
-    /// The provider's session id, which a back-channel logout may name.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    sid: Option<String>,
-}
-
-impl AdditionalClaims for SessionClaims {}
-
-/// The provider's metadata, with keys read as [`ProviderKey`]s.
-type Metadata = ProviderMetadata<
-    EmptyAdditionalProviderMetadata,
-    CoreAuthDisplay,
-    CoreClientAuthMethod,
-    CoreClaimName,
-    CoreClaimType,
-    CoreGrantType,
-    ContentEncryption,
-    CoreJweKeyManagementAlgorithm,
-    ProviderKey,
-    CoreResponseMode,
-    CoreResponseType,
-    CoreSubjectIdentifierType,
->;
-
-/// The token endpoint's answer.
-type Tokens = StandardTokenResponse<
-    IdTokenFields<
-        SessionClaims,
-        EmptyExtraTokenFields,
-        CoreGenderClaim,
-        ContentEncryption,
-        SigningAlg,
-    >,
-    CoreTokenType,
->;
-
-/// The library's client over those types, built from discovered metadata.
-type OidcClient = Client<
-    SessionClaims,
-    CoreAuthDisplay,
-    CoreGenderClaim,
-    ContentEncryption,
-    ProviderKey,
-    CoreAuthPrompt,
-    StandardErrorResponse<CoreErrorResponseType>,
-    Tokens,
-    CoreTokenIntrospectionResponse,
-    CoreRevocableToken,
-    CoreRevocationErrorResponse,
-    EndpointSet,
-    EndpointNotSet,
-    EndpointNotSet,
-    EndpointNotSet,
-    EndpointMaybeSet,
-    EndpointMaybeSet,
->;
-
 /// Why the provider could not vouch for a login or a logout.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProviderError {
     /// The provider could not be reached or is misbehaving; retry later.
     #[error("the OIDC provider is unavailable: {0}")]
     Unavailable(String),
-    /// The provider refused the code, or its token did not verify.
+    /// The provider refused the login or its code, or its token did not
+    /// verify.
     #[error("the OIDC provider's answer was refused: {0}")]
     Refused(String),
 }
@@ -161,18 +97,6 @@ impl std::fmt::Debug for Provider {
     }
 }
 
-/// Describes `error` with its causes.
-fn chain(error: &dyn std::error::Error) -> String {
-    let mut text = error.to_string();
-    let mut source = error.source();
-    while let Some(cause) = source {
-        text.push_str(": ");
-        text.push_str(&cause.to_string());
-        source = cause.source();
-    }
-    text
-}
-
 /// Whether `error` says the token's key is not among those cached.
 fn unknown_key(error: &ClaimsVerificationError) -> bool {
     matches!(
@@ -196,6 +120,55 @@ impl Provider {
     #[must_use]
     pub fn issuer(&self) -> &str {
         self.options.issuer.as_str()
+    }
+
+    /// Logs the public half of the client key, for registering it, and checks
+    /// that the provider supports signing in with it. With a client secret
+    /// there is nothing to check.
+    ///
+    /// A provider that cannot be reached passes, so that its outage does not
+    /// keep this server from starting; [`Self::begin`] checks again.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Unsupported`] if the provider lacks something the key needs.
+    pub async fn preflight(&self) -> Result<(), Unsupported> {
+        let ClientAuth::Key(key) = &self.options.client_auth else {
+            return Ok(());
+        };
+        tracing::info!(
+            jwk = %key.public_jwk(),
+            thumbprint = key.thumbprint(),
+            "signing in to the oidc provider with a client key; register this public key there"
+        );
+        match self.metadata(METADATA_MAX_AGE).await {
+            Ok(metadata) => push_endpoint(&metadata).map(|_| ()),
+            Err(error) => {
+                tracing::warn!(%error, "cannot check yet that the provider takes the client key");
+                Ok(())
+            }
+        }
+    }
+
+    /// Whether an answer to the redirect URL naming `iss` may be this
+    /// provider's (RFC 9207 §2.4): it names this issuer, or it names none and
+    /// may leave it out. It may not where the provider promises an `iss`, or
+    /// where this server signs in with a client key, as FAPI 2.0 requires.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProviderError::Unavailable`] if `iss` is missing and the
+    /// provider's metadata cannot be read.
+    pub async fn may_have_sent(&self, iss: Option<&str>) -> Result<bool, ProviderError> {
+        if let Some(iss) = iss {
+            return Ok(iss == self.issuer());
+        }
+        if matches!(self.options.client_auth, ClientAuth::Key(_)) {
+            return Ok(false);
+        }
+        let metadata = self.metadata(METADATA_MAX_AGE).await?;
+        let promise = metadata.additional_metadata();
+        Ok(!promise.authorization_response_iss_parameter_supported)
     }
 
     /// The provider's metadata and keys, no older than `max_age` when they
@@ -247,11 +220,12 @@ impl Provider {
             methods.contains(&CoreClientAuthMethod::ClientSecretPost)
                 && !methods.contains(&CoreClientAuthMethod::ClientSecretBasic)
         });
-        let client = Client::from_provider_metadata(
-            metadata.clone(),
-            options.client_id.clone(),
-            Some(options.client_secret.clone()),
-        );
+        let secret = match &options.client_auth {
+            ClientAuth::Secret(secret) => Some(secret.clone()),
+            ClientAuth::Key(_) => None,
+        };
+        let client =
+            Client::from_provider_metadata(metadata.clone(), options.client_id.clone(), secret);
         client
             .set_redirect_uri(options.redirect_url.clone())
             .set_auth_type(if in_body {
@@ -262,12 +236,16 @@ impl Provider {
     }
 
     /// Starts a login: Authorization Code with an S256 PKCE challenge,
-    /// `state`, and `nonce`, asking for the `openid` scope alone.
+    /// `state`, and `nonce`, asking for the `openid` scope alone. With a
+    /// client key all of that is pushed to the provider first, and the URL
+    /// only refers to it.
     ///
     /// # Errors
     ///
     /// Returns [`ProviderError::Unavailable`] if the provider's metadata
-    /// cannot be read.
+    /// cannot be read. With a client key it also returns that if the provider
+    /// lacks something the key needs or does not answer the push, and
+    /// [`ProviderError::Refused`] if the provider refuses the push.
     #[tracing::instrument(level = "debug", skip_all)]
     pub async fn begin(&self) -> Result<Login, ProviderError> {
         let metadata = self.metadata(METADATA_MAX_AGE).await?;
@@ -281,6 +259,21 @@ impl Provider {
             )
             .set_pkce_challenge(challenge)
             .url();
+        let url = match &self.options.client_auth {
+            ClientAuth::Secret(_) => url,
+            ClientAuth::Key(key) => {
+                let endpoint = push_endpoint(&metadata)
+                    .map_err(|error| ProviderError::Unavailable(error.to_string()))?;
+                let pusher = Pusher {
+                    http: Http(&*self.transport),
+                    endpoint,
+                    issuer: self.issuer(),
+                    client_id: &self.options.client_id,
+                    key,
+                };
+                pusher.push(client.auth_uri().url(), &url).await?
+            }
+        };
         Ok(Login {
             url: url.into(),
             state: state.into_secret(),
@@ -307,17 +300,14 @@ impl Provider {
     ) -> Result<Subject, ProviderError> {
         let metadata = self.metadata(METADATA_MAX_AGE).await?;
         let client = self.client(&metadata);
-        let http = Http(&*self.transport);
-        let answer = client
-            .exchange_code(AuthorizationCode::new(code))
-            .map_err(|e| ProviderError::Unavailable(chain(&e)))?
-            .set_pkce_verifier(PkceCodeVerifier::new(pkce_verifier))
-            .request_async(&http)
-            .await;
-        let tokens = answer.map_err(|error| match &error {
-            RequestTokenError::Request(_) => ProviderError::Unavailable(chain(&error)),
-            _ => ProviderError::Refused(chain(&error)),
-        })?;
+        let redemption = Redemption {
+            client: &client,
+            auth: &self.options.client_auth,
+            issuer: self.issuer(),
+            code,
+            pkce_verifier,
+        };
+        let tokens = redemption.send(Http(&*self.transport)).await?;
         let nonce = Nonce::new(nonce);
         match self.subject(&client, &tokens, &nonce) {
             Err(Verification::UnknownKey) => {

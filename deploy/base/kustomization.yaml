@@ -21,6 +21,13 @@ resources:
 configMapGenerator:
   - name: crisp-server
     envs: [server.env]
+  # Empty files for the keys the Secret may leave out, which the server reads
+  # as unset. Never give one a value: secrets belong in the Secret.
+  - name: crisp-server-optional-secrets
+    literals:
+      - CRISP_OIDC_CLIENT_SECRET=
+      - CRISP_OIDC_CLIENT_KEY=
+      - CRISP_PLATFORM_RETIRED_SEEDS=
 images:
   - name: ghcr.io/justin13888/crisp-server
     newTag: 0.1.0-rc.1

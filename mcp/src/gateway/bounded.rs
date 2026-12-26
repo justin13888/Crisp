@@ -18,6 +18,7 @@ use http_body::{Body, Frame, SizeHint};
 use tracing::{debug, warn};
 
 use super::GatewayError;
+use super::tls::{CertifiedBackend, ClientCertFiles};
 use crate::api::{self, ExecuteFuture, HttpBackend, HttpBody, TransportError};
 
 /// How long one request to the server may take, from connecting until the
@@ -51,17 +52,15 @@ impl Default for Limits {
 
 impl Limits {
     /// A generated client for `url` whose every request is bounded by these
-    /// limits. Over HTTPS it accepts TLS 1.3 only: no earlier version can
-    /// negotiate the post-quantum hybrid key exchange.
-    pub(super) fn client(&self, url: &str) -> Result<api::Client, GatewayError> {
-        let http = reqwest::Client::builder()
-            .tls_version_min(reqwest::tls::Version::TLS_1_3)
-            .build()
-            .map_err(|e| GatewayError(format!("could not start the HTTP client: {e}")))?;
-        let backend = BoundedBackend::new(
-            Arc::new(api::ReqwestBackend::new(http)),
-            self.max_response_bytes,
-        );
+    /// limits, presenting the certificate in `cert`, if any, to a server
+    /// that asks for one.
+    pub(super) fn client(
+        &self,
+        url: &str,
+        cert: Option<ClientCertFiles>,
+    ) -> Result<api::Client, GatewayError> {
+        let certified = CertifiedBackend::new(cert)?;
+        let backend = BoundedBackend::new(Arc::new(certified), self.max_response_bytes);
         let client = api::Client::with_backend(Arc::new(backend), url)
             .map_err(|e| GatewayError(format!("CRISP_SERVER_URL is not a usable URL: {e}")))?
             .with_timeout(Some(self.timeout));

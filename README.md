@@ -73,15 +73,22 @@ What a public server defends against, and how, is in
 
 ### Server configuration
 
+The four secrets are read from files: `NAME_FILE` holds the path of a file with
+the value, read once at startup, with one trailing newline ignored. Each can
+also be set directly as `NAME`, for local development; a process's environment
+is readable by anything running as the same user and inherited by its children.
+Setting both forms, or naming a file that cannot be read, stops the server at
+startup. An empty file, like an empty variable, counts as unset.
+
 | Variable | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `CRISP_DATABASE_URL` | yes | — | PostgreSQL URL |
+| `CRISP_DATABASE_URL_FILE` or `CRISP_DATABASE_URL` | yes | — | PostgreSQL URL |
 | `CRISP_DB_MAX_CONNECTIONS` | | `10` | Connection-pool size |
 | `CRISP_DB_ACQUIRE_TIMEOUT_SECS` | | `5` | How long a request waits for a pooled connection (including opening one) before it answers 503 |
 | `CRISP_DB_STATEMENT_TIMEOUT_SECS` | | `30` | Server-side `statement_timeout` on every connection, migrations included; a cancelled statement answers 503 |
 | `CRISP_DB_MIGRATION_LOCK_TIMEOUT_SECS` | | `300` | How long boot waits for another replica's migration run to release the migration lock before it fails ([migrations](docs/deployment.md#migrations)) |
-| `CRISP_PLATFORM_SEED` | yes | — | 64 hex chars; the endorsement key's seed — keep it secret and stable ([custody](docs/deployment.md#platform-key-custody)) |
-| `CRISP_PLATFORM_RETIRED_SEEDS` | | none | Comma-separated `SEED_HEX@VALID_UNTIL` retired keys the server still holds during a graceful rotation ([rotation](docs/deployment.md#rotation-policy)) |
+| `CRISP_PLATFORM_SEED_FILE` or `CRISP_PLATFORM_SEED` | yes | — | 64 hex chars; the endorsement key's seed — keep it secret and stable ([custody](docs/deployment.md#platform-key-custody)) |
+| `CRISP_PLATFORM_RETIRED_SEEDS_FILE` or `CRISP_PLATFORM_RETIRED_SEEDS` | | none | Comma-separated `SEED_HEX@VALID_UNTIL` retired keys the server still holds during a graceful rotation ([rotation](docs/deployment.md#rotation-policy)) |
 | `CRISP_BIND_ADDR` | | `127.0.0.1:8080` | Listen address; plaintext HTTP/1.1, never TLS. The image sets `0.0.0.0:8080`, the pod's port behind the Service and ingress; never bind `0.0.0.0` on a host |
 | `CRISP_ALLOWED_ORIGINS` | | any | Comma-separated CORS origins |
 | `CRISP_MAX_BUNDLE_BYTES` | | 16 MiB | Largest accepted upload |
@@ -93,9 +100,10 @@ What a public server defends against, and how, is in
 | `CRISP_CHALLENGE_TTL_SECS` | | 5 minutes | Login challenge lifetime |
 | `CRISP_PURGE_INTERVAL_SECS` | | 10 minutes | How often expired sessions, challenges, provider logins, and device codes are purged |
 | `CRISP_READ_ACCESS` | | `public` | Who may browse, search, and download recipes and read account profiles: `public` for anyone, `accounts` for a signed-in account ([private servers](docs/deployment.md#private-servers)) |
-| `CRISP_OIDC_ISSUER` | | none | The OpenID Connect provider's issuer URL. Set with the next three, it makes registering and signing in need a login there as well as the Crisp key ([private servers](docs/deployment.md#private-servers)) |
+| `CRISP_OIDC_ISSUER` | | none | The OpenID Connect provider's issuer URL. Set with the client id, the redirect URL, and a client secret or key, it makes registering and signing in need a login there as well as the Crisp key ([private servers](docs/deployment.md#private-servers)) |
 | `CRISP_OIDC_CLIENT_ID` | with the issuer | — | This server's client id at the provider |
-| `CRISP_OIDC_CLIENT_SECRET` | with the issuer | — | Its client secret — keep it secret |
+| `CRISP_OIDC_CLIENT_SECRET_FILE` or `CRISP_OIDC_CLIENT_SECRET` | with the issuer, unless the key is set | — | Its client secret — keep it secret |
+| `CRISP_OIDC_CLIENT_KEY_FILE` or `CRISP_OIDC_CLIENT_KEY` | with the issuer, instead of the secret | — | Its Ed25519 private key, PKCS#8 DER in base64 on one line, for a provider that enforces FAPI 2.0 ([how](docs/deployment.md#signing-in-with-a-client-key)) — keep it secret |
 | `CRISP_OIDC_REDIRECT_URL` | with the issuer | — | The server's public callback URL, ending in `/api/v1/auth/oidc/callback`, as registered at the provider |
 | `CRISP_OIDC_SESSION_TTL_SECS` | | 24 hours | Lifetime of a session signed in through the provider; replaces `CRISP_SESSION_TTL_SECS` there |
 | `CRISP_DEVICE_SESSION_TTL_SECS` | | 1 hour | Lifetime of a session an [approved agent device](docs/mcp.md#servers-that-sign-in-through-a-provider) signed in for; needs the issuer |

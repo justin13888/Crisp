@@ -153,6 +153,9 @@ pub async fn run() -> eyre::Result<()> {
             session_ttl_secs = oidc.session_ttl_secs,
             "sign-in goes through an OpenID Connect provider"
         );
+        if let Some(provider) = &app.oidc.0 {
+            provider.preflight().await?;
+        }
     } else {
         tracing::info!("sign-in needs a Crisp key only (CRISP_OIDC_ISSUER is unset)");
     }

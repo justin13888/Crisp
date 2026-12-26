@@ -21,6 +21,21 @@ jobs:
       - name: File size
         run: just file-size
 
+  dockerfiles:
+    name: Base images are pinned
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: just
+      - name: Every FROM names a digest
+        run: just dockerfiles-check
+
   manifests:
     name: Kubernetes manifests
     runs-on: ubuntu-latest
@@ -79,11 +94,49 @@ jobs:
       - name: Ingredient index is current
         run: just ingredients-check
 
-  mutants:
-    name: Mutation testing (changed Rust)
+  # The newest supported PostgreSQL major version; the job above runs the same
+  # tests on the oldest. docs/deployment.md names both.
+  postgres-18:
+    name: Server database tests (PostgreSQL 18)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: crisp
+          POSTGRES_PASSWORD: crisp
+          POSTGRES_DB: crisp
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U crisp"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      CRISP_TEST_DATABASE_URL: postgresql://crisp:crisp@localhost:5432/crisp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      # Every test binary that connects to CRISP_TEST_DATABASE_URL.
+      - name: Test
+        run: cargo test -p crisp-server --test 'postgres*' --test boot
+
+  # Each shard tests its own share of the mutants, so a large change finishes
+  # within the limit. `mutants` below is the one result for all of them.
+  mutants-shard:
+    name: Rust mutants (shard ${{ matrix.shard }})
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      # Let every shard report its survivors.
+      fail-fast: false
+      matrix:
+        # Counted from 0, as cargo-mutants does.
+        shard: [0, 1, 2, 3, 4, 5]
     services:
       postgres:
         image: postgres:17-alpine
@@ -106,12 +159,12 @@ jobs:
       - uses: taiki-e/install-action@just
       - uses: taiki-e/install-action@cargo-mutants
       - name: Mutants in the diff
-        run: just mutants "origin/${{ github.base_ref }}"
+        run: just mutants "origin/${{ github.base_ref }}" --shard "${{ matrix.shard }}/${{ strategy.job-total }}"
       - name: Report what was covered
         if: always()
         run: |
           {
-            echo "## Mutation testing"
+            echo "## Mutation testing (Rust, shard ${{ matrix.shard }})"
             if [ ! -d mutants.out ]; then
               echo "No Rust changes in this pull request: nothing was mutated."
               exit 0
@@ -132,9 +185,25 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mutants-out
+          name: mutants-out-${{ matrix.shard }}
           path: mutants.out
           if-no-files-found: ignore
+
+  mutants:
+    name: Mutation testing (changed Rust)
+    # Without always(), a failed shard would skip this job, and a skipped
+    # check counts as passed.
+    if: always() && github.event_name == 'pull_request'
+    needs: mutants-shard
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Every shard passed
+        env:
+          RESULT: ${{ needs.mutants-shard.result }}
+        run: |
+          echo "Shards: $RESULT"
+          [ "$RESULT" = success ]
 
   wasm:
     name: Client engine (crisp-wasm)
