@@ -11,8 +11,8 @@ use openidconnect::core::{
     CoreSubjectIdentifierType, CoreTokenIntrospectionResponse, CoreTokenType,
 };
 use openidconnect::{
-    AdditionalClaims, AuthType, AuthenticationFlow, AuthorizationCode, ClaimsVerificationError,
-    Client, CsrfToken, EmptyAdditionalProviderMetadata, EmptyExtraTokenFields, EndpointMaybeSet,
+    AdditionalClaims, AdditionalProviderMetadata, AuthType, AuthenticationFlow, AuthorizationCode,
+    ClaimsVerificationError, Client, CsrfToken, EmptyExtraTokenFields, EndpointMaybeSet,
     EndpointNotSet, EndpointSet, IdTokenFields, JsonWebKey as _, Nonce, PkceCodeChallenge,
     PkceCodeVerifier, ProviderMetadata, RequestTokenError, SignatureVerificationError,
     StandardErrorResponse, StandardTokenResponse, TokenResponse as _,
@@ -47,9 +47,19 @@ pub struct SessionClaims {
 
 impl AdditionalClaims for SessionClaims {}
 
+/// The discovery fields Crisp reads beyond the standard ones.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct IssuerPromise {
+    /// Whether every answer to the redirect URL names its issuer (RFC 9207).
+    #[serde(default)]
+    authorization_response_iss_parameter_supported: bool,
+}
+
+impl AdditionalProviderMetadata for IssuerPromise {}
+
 /// The provider's metadata, with keys read as [`ProviderKey`]s.
 type Metadata = ProviderMetadata<
-    EmptyAdditionalProviderMetadata,
+    IssuerPromise,
     CoreAuthDisplay,
     CoreClientAuthMethod,
     CoreClaimName,
@@ -196,6 +206,23 @@ impl Provider {
     #[must_use]
     pub fn issuer(&self) -> &str {
         self.options.issuer.as_str()
+    }
+
+    /// Whether an answer to the redirect URL naming `iss` may be this
+    /// provider's (RFC 9207 §2.4): it names this issuer, or it names none and
+    /// the provider does not promise to.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ProviderError::Unavailable`] if `iss` is missing and the
+    /// provider's metadata cannot be read.
+    pub async fn may_have_sent(&self, iss: Option<&str>) -> Result<bool, ProviderError> {
+        if let Some(iss) = iss {
+            return Ok(iss == self.issuer());
+        }
+        let metadata = self.metadata(METADATA_MAX_AGE).await?;
+        let promise = metadata.additional_metadata();
+        Ok(!promise.authorization_response_iss_parameter_supported)
     }
 
     /// The provider's metadata and keys, no older than `max_age` when they

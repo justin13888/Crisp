@@ -125,6 +125,8 @@ struct State {
     keys: Vec<Key>,
     down: bool,
     secret_in_body: bool,
+    /// Whether discovery promises `iss` in every callback (RFC 9207).
+    promises_iss: bool,
     grants: HashMap<String, Grant>,
     /// The path of every request received.
     requests: Vec<String>,
@@ -142,6 +144,7 @@ impl Default for MockProvider {
             keys: vec![Key::Ed25519(1)],
             down: false,
             secret_in_body: false,
+            promises_iss: false,
             grants: HashMap::new(),
             requests: Vec::new(),
         }))
@@ -162,6 +165,12 @@ impl MockProvider {
     /// Accepts the client secret in the request body only.
     pub fn take_secret_in_body(&self) {
         self.0.lock().unwrap().secret_in_body = true;
+    }
+
+    /// Promises, in discovery, to name the issuer in every callback. Callers
+    /// add `iss` to the query [`Self::approve`] returns, or leave it out.
+    pub fn promise_iss(&self) {
+        self.0.lock().unwrap().promises_iss = true;
     }
 
     /// How many requests for `path` arrived.
@@ -292,9 +301,8 @@ impl Transport for MockProvider {
             "client_secret_basic"
         };
         let (status, body) = match path.as_str() {
-            "/.well-known/openid-configuration" => (
-                200,
-                json!({
+            "/.well-known/openid-configuration" => {
+                let mut metadata = json!({
                     "issuer": ISSUER,
                     "authorization_endpoint": format!("{ISSUER}/authorize"),
                     "token_endpoint": format!("{ISSUER}/token"),
@@ -304,8 +312,13 @@ impl Transport for MockProvider {
                     "id_token_signing_alg_values_supported": ["RS256", "EdDSA", "ML-DSA-65", "X"],
                     "token_endpoint_auth_methods_supported": [method, "private_key_jwt"],
                     "backchannel_logout_supported": true,
-                }),
-            ),
+                });
+                // Left out, as by a provider that predates RFC 9207.
+                if state.promises_iss {
+                    metadata["authorization_response_iss_parameter_supported"] = json!(true);
+                }
+                (200, metadata)
+            }
             "/keys" => {
                 let keys: Vec<Value> = state.keys.iter().map(|key| key.jwk()).collect();
                 (200, json!({ "keys": keys }))
