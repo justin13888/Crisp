@@ -1,7 +1,8 @@
 # vibe-check configuration. Every key is documented by `vibe-check schema`.
 #
 # Side-by-side trial: each choice mirrors what .github/workflows/ci.yml
-# already checks, and nothing more.
+# already checks, and nothing more. ci.yml's image builds, smoke test and
+# mutation testing have no counterpart here.
 version = 1
 
 [rust]
@@ -41,15 +42,78 @@ deps = "none"
 name = "ingredients"
 command = ["just", "ingredients-check"]
 
-# Checks see an allowlist of the job's environment. The PostgreSQL tests need
-# this one, and `pass` refuses DATABASE_URL names; it is a throwaway service
-# container's address, not a credential.
-[env]
-pass-secrets = ["CRISP_TEST_DATABASE_URL"]
+# The declarations the client is typed by. It runs alone after every other
+# check, so the client's tests and build need crisp-wasm built before
+# vibe-check starts.
+[[repo.freshness]]
+name = "wasm"
+command = ["just", "wasm"]
 
-[baseline]
-# `biome ci` also enforces biome's assist actions (import/export sorting),
-# which ci.yml's `biome format .` and `biome lint .` do not run; 19 such
-# findings already exist on master. Only new ones block: against the merge
-# base on a pull request, and the commit before the push on master.
-"js.biome@client" = true
+# --- The File size job ---
+
+[[repo.command]]
+name = "file-size-test"
+command = ["just", "file-size-test"]
+
+[[repo.command]]
+name = "file-size"
+command = ["just", "file-size"]
+
+# --- The Kubernetes manifests job ---
+
+[[repo.command]]
+name = "manifests"
+command = ["just", "manifests-check"]
+
+# --- The Image jobs: only the build-context check ---
+
+[[repo.command]]
+name = "image-context"
+command = ["just", "image-context-check"]
+
+# --- The Client engine job ---
+
+[[repo.command]]
+name = "wasm-clippy"
+command = [
+  "cargo", "clippy", "-p", "crisp-wasm", "--target", "wasm32-unknown-unknown",
+  "--all-targets", "--", "-D", "warnings",
+]
+group = "cargo"
+
+[[repo.command]]
+name = "wasm-test"
+command = ["just", "wasm-test"]
+group = "cargo"
+
+# --- The Client job: what js.* leaves out ---
+#
+# A repo.command cannot wait for js.install, so node_modules must already be
+# there when vibe-check starts.
+
+# js.typecheck checks tsconfig.json only; the script also checks
+# tsconfig.tooling.json.
+[[repo.command]]
+name = "client-typecheck"
+command = ["bun", "run", "--cwd", "client", "typecheck"]
+
+# The end-to-end run builds client/dist again, so these two may not overlap.
+# "cargo" is the only group that serialises, and it also keeps the browsers
+# from competing with a compile.
+[[repo.command]]
+name = "client-build"
+command = ["bun", "run", "--cwd", "client", "build"]
+group = "cargo"
+
+[[repo.command]]
+name = "client-e2e"
+command = ["bun", "run", "--cwd", "client", "e2e"]
+group = "cargo"
+
+# Checks see an allowlist of the job's environment. CONTAINER_ENGINE picks
+# docker over the Justfile's default, podman. The PostgreSQL tests need the
+# database address, and `pass` refuses DATABASE_URL names; it is a throwaway
+# service container's address, not a credential.
+[env]
+pass = ["CONTAINER_ENGINE"]
+pass-secrets = ["CRISP_TEST_DATABASE_URL"]

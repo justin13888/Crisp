@@ -1,4 +1,4 @@
-# Non-required, side-by-side trial of vibe-check v0.2.0-rc.3 next to ci.yml.
+# Non-required, side-by-side trial of vibe-check v0.2.0 next to ci.yml.
 # It changes nothing about how pull requests merge. Tracked by the issue
 # "Replace existing CI with vibe-check"; remove this file if the trial ends.
 name: vibe-check (trial)
@@ -29,6 +29,7 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       CRISP_TEST_DATABASE_URL: postgresql://crisp:crisp@localhost:5432/crisp
+      CONTAINER_ENGINE: docker
       # The action caches ./target and has no switch for it. Building elsewhere
       # keeps gigabytes of build output out of the repository's 10 GB cache
       # limit, where they would evict ci.yml's caches. The cost: every run
@@ -45,12 +46,45 @@ jobs:
       # rust.coverage writes target/lcov.info, and with CARGO_TARGET_DIR set
       # nothing else creates that directory first.
       - run: mkdir -p target
-      # repo.freshness.ingredients runs `just ingredients-check`.
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - run: rustup target add wasm32-unknown-unknown
+      - name: Read the wasm-bindgen version Cargo.lock pins
+        id: wasm-bindgen
+        run: |
+          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
-          tool: just
-      - uses: getkono/vibe-check@40403e38b4d810c90c491ac21a7865d6d673ecba # v0.2.0-rc.3
+          tool: just,wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      # The client's real-engine tests skip themselves without crisp-wasm, and
+      # repo.freshness.wasm builds it only after they have run. The committed
+      # declarations are put back so that every check sees the commit.
+      - name: Build crisp-wasm for the client checks
+        run: |
+          just wasm
+          git checkout -- client/src/generated
+      # A repo.command cannot require js.install.
+      - name: Install client dependencies and the Playwright browser
+        working-directory: client
+        run: |
+          bun install --frozen-lockfile
+          bunx playwright install --with-deps chromium
+      - uses: getkono/vibe-check@e64013b0fd94cd5e3edbad9531cf13f2111bbc0f # v0.2.0
+        id: vibe-check
         with:
           # A push has no GITHUB_BASE_REF, and the default base would be the
-          # pushed commit itself, so every finding would count as pre-existing.
+          # pushed commit itself, so no change to this configuration would be
+          # reported.
           args: ${{ github.event_name == 'push' && format('--base {0}', github.event.before) || '' }}
+      # Empty when rust.coverage was served from the result cache.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.vibe-check.outputs.coverage-lcov != ''
+        with:
+          name: vibe-check-coverage-report
+          path: ${{ steps.vibe-check.outputs.coverage-lcov }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: vibe-check-playwright-report
+          path: client/playwright-report
+          if-no-files-found: ignore
