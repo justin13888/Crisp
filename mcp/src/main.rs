@@ -32,10 +32,14 @@ async fn main() -> eyre::Result<()> {
 
     let signer = Arc::new(Signer::new(config.key.clone()));
     let gateway: Arc<dyn Gateway> = match config.server.clone() {
-        Some(server) => Arc::new(
-            HttpGateway::new(server, Arc::clone(&signer))?
-                .with_device(Device::new(config.device.clone())),
-        ),
+        Some(server) => {
+            let gateway = HttpGateway::new(server, Arc::clone(&signer))?
+                .with_device(Device::new(config.device.clone()));
+            Arc::new(match config.client_cert.clone() {
+                Some(files) => gateway.with_client_cert(files)?,
+                None => gateway,
+            })
+        }
         None => Arc::new(NoServer),
     };
     let authoring = Authoring::new(
@@ -48,6 +52,7 @@ async fn main() -> eyre::Result<()> {
     info!(
         library = %config.library_dir.display(),
         key = config.key.is_some(),
+        client_cert = config.client_cert.is_some(),
         server = config.server.as_ref().map(|s| s.url.as_str()),
         version = env!("CARGO_PKG_VERSION"),
         "crisp-mcp starting on stdio"

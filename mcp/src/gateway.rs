@@ -7,10 +7,13 @@
 //! registering is a deliberate act the user takes in the web app.
 //!
 //! Every request is bounded by [`Limits`]: an overall timeout from connect
-//! to the last body byte, and a cap on the response body's size.
+//! to the last body byte, and a cap on the response body's size. A server
+//! that asks its clients for a TLS certificate gets the one in
+//! [`ClientCertFiles`].
 
 mod bounded;
 mod sign_in;
+mod tls;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -28,6 +31,7 @@ use crate::signer::Signer;
 
 pub use bounded::{Limits, MAX_RESPONSE_BYTES, REQUEST_TIMEOUT, TooLarge};
 pub use sign_in::{PendingApproval, SignInState};
+pub use tls::ClientCertFiles;
 
 /// A server operation that failed, in words an LLM can relay.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -213,7 +217,7 @@ impl HttpGateway {
         signer: Arc<Signer>,
         limits: Limits,
     ) -> Result<Self, GatewayError> {
-        let client = limits.client(&config.url)?;
+        let client = limits.client(&config.url, None)?;
         Ok(Self {
             config,
             limits,
@@ -232,17 +236,44 @@ impl HttpGateway {
         self
     }
 
-    /// Describes a call to `what` that started at `started` and failed: a
-    /// timeout or an oversized response by its limit, else the status when
-    /// there is one, then the error.
+    /// This gateway, presenting the certificate in `files` to a server that
+    /// asks for one. The files are read now, and again whenever the server
+    /// refuses the certificate.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`GatewayError`] naming the variable to fix when a file is
+    /// missing, is not PEM, or is a key others can read, or when the key is
+    /// not the certificate's.
+    pub fn with_client_cert(mut self, files: ClientCertFiles) -> Result<Self, GatewayError> {
+        self.client = self.limits.client(&self.config.url, Some(files))?;
+        Ok(self)
+    }
+
+    /// Describes a call to `what` that failed before the server's answer
+    /// could say anything: it passed a limit, or the server refused the
+    /// client's certificate. `None` for any other failure.
+    fn unanswered<E>(
+        &self,
+        what: &str,
+        started: Instant,
+        error: &api::Error<E>,
+    ) -> Option<GatewayError> {
+        self.limits
+            .exceeded(what, started, error)
+            .or_else(|| tls::refused(what, error))
+    }
+
+    /// Describes a call to `what` that started at `started` and failed: as
+    /// [`Self::unanswered`] does, else by the status when there is one, then
+    /// the error.
     fn failure<E: std::fmt::Display>(
         &self,
         what: &str,
         started: Instant,
         error: &api::Error<E>,
     ) -> GatewayError {
-        self.limits
-            .exceeded(what, started, error)
+        self.unanswered(what, started, error)
             .unwrap_or_else(|| answered(what, error))
     }
 }
