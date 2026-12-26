@@ -470,9 +470,8 @@ To end both at once, suspend their account as well
 
 1. **Find the account.** Each one shows its username, its `usr1...` id, and its
    last sign-in through the web app; "unknown" means that none is on record.
-   *Provider user* is the user's ID in Zitadel.
-   Someone who linked several keys has one account for each; those stand
-   together, and each needs suspending.
+   *Provider user* is the user's ID in Zitadel. Someone who linked several keys
+   has one account for each; those stand together, and each needs suspending.
 2. **Suspend it.** Choose the reason, and whether to take their published
    recipes down too, which otherwise stay. The answer counts the sessions it
    ended.
