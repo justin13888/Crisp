@@ -13,6 +13,7 @@ import type * as Wasm from "../generated/crisp";
 import { createLogger } from "./log";
 
 export type {
+  AccountView,
   BlobData,
   BundlePayload,
   BundleSummary,
@@ -53,6 +54,7 @@ export type {
   StepIngredientView,
   StepView,
   SuggestionKind,
+  SuspensionReason,
   TimerView as RecipeTimerView,
   Trust,
   UnitInfo,

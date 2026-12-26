@@ -5,7 +5,8 @@
 //! - [`reports`] — `POST /reports`, and the administrators' report queue.
 //! - [`takedowns`] — removing a document or revision whoever published it,
 //!   leaving a tombstone, and lifting it again.
-//! - [`accounts`] — suspending and unsuspending an account.
+//! - [`accounts`] — listing the accounts, and suspending and unsuspending
+//!   one.
 //!
 //! An administrator is an account `CRISP_ADMIN_USR_IDS` lists; every `/admin`
 //! route takes an [`AdminSession`](crate::auth::AdminSession) guard, which

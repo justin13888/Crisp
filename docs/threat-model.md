@@ -179,6 +179,8 @@ list holds thousands of entries.
 | --- | --- |
 | Silent administrator action | Every action, ingredient-suggestion triage included, writes an append-only `moderation_actions` row (a trigger refuses `UPDATE` and `DELETE`) and an INFO log in one transaction. |
 | A non-administrator reaches `/admin` | Admin routes require a session whose account is listed in `CRISP_ADMIN_USR_IDS`. |
+| The account list exposes who uses the server | `GET /admin/accounts`, which names each account's last sign-in and provider user, is an admin route; the web app shows it only once the server has answered it. Each reading is logged with the administrator's id. |
+| An administrator's token leaks while removing someone | The web app suspends accounts with the session it holds, so no token is copied out of the browser. |
 | Cluster compromise | Out of scope for the server's own controls; the runbooks cover rotating the platform key and restoring the database. |
 
 ### Ingredient index

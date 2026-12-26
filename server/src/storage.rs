@@ -16,6 +16,7 @@ use sea_orm::{
 use crate::db::{account, bundle, challenge, recipe_index, session};
 use crate::quota::{Quota, Usage};
 
+mod accounts;
 mod deletion;
 mod devices;
 mod error;
@@ -26,6 +27,7 @@ mod quota;
 mod sessions;
 mod suggestions;
 
+pub use accounts::{AccountDirectory, ListedAccount, ProviderLogin, SuspendedFor};
 pub use deletion::{Unpublish, unpublish_outcome};
 pub use devices::{Device, DeviceRequest, DeviceSession, DeviceStore, Validity};
 pub use error::{BundleInsertError, InsertError, is_unavailable};
@@ -85,14 +87,15 @@ pub struct SearchQuery {
 /// The repository abstraction over persistent storage. The moderation
 /// operations are its [`Moderation`] supertrait, the ingredient suggestion
 /// queue its [`Suggestions`] supertrait, what OpenID Connect sign-in
-/// remembers its [`OidcStore`] supertrait, and the agent devices its
-/// [`DeviceStore`] supertrait.
+/// remembers its [`OidcStore`] supertrait, the agent devices its
+/// [`DeviceStore`] supertrait, and the administrators' account list its
+/// [`AccountDirectory`] supertrait.
 // `async_trait` marks each boxed-future method `#[must_use]`, which clippy then
 // flags as redundant on a `Result`-returning method; the attribute is not ours.
 #[allow(clippy::double_must_use)]
 #[async_trait]
 pub trait Storage:
-    Moderation + Suggestions + OidcStore + DeviceStore + Send + Sync + 'static
+    Moderation + Suggestions + OidcStore + DeviceStore + AccountDirectory + Send + Sync + 'static
 {
     /// Checks that the backing store is reachable and answering, for the
     /// readiness probe. An in-memory implementation has nothing to lose a

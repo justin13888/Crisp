@@ -183,6 +183,50 @@ export const settings = {
   "devices.approving": "Approbation de l’appareil",
   "devices.cancel": "Annuler",
   "devices.failed": "Cela n’a pas fonctionné ({{error}}). Réessayez.",
+  "accounts.title": "Comptes",
+  "accounts.intro":
+    "Vous administrez ce serveur. Suspendre un compte le déconnecte aussitôt partout, agents compris, et l’empêche de se connecter.",
+  "accounts.login": "Utilisateur du fournisseur : {{subject}}.",
+  "accounts.shared_one": "{{count}} compte utilise cette connexion.",
+  "accounts.shared_other":
+    "{{count}} comptes partagent cette connexion : suspendez chacun d’eux.",
+  "accounts.shared_many":
+    "{{count}} comptes partagent cette connexion : suspendez chacun d’eux.",
+  "accounts.sharedFurther":
+    "D’autres comptes utilisent peut-être cette connexion : affichez plus de comptes pour tous les voir.",
+  "accounts.you": "Vous",
+  "accounts.lastSignIn": "Dernière connexion : {{when}}",
+  "accounts.lastSignInUnknown": "Dernière connexion : inconnue",
+  "accounts.isSuspended": "Suspendu ({{reason}}) : {{when}}",
+  "accounts.suspend": "Suspendre",
+  "accounts.suspendNamed": "Suspendre {{name}}",
+  "accounts.unsuspend": "Rétablir",
+  "accounts.unsuspendNamed": "Rétablir {{name}}",
+  "accounts.question":
+    "Suspendre <strong>{{name}}</strong> ? Toutes les sessions du compte prennent fin maintenant, et il ne pourra plus se connecter tant que vous ne l’aurez pas rétabli.",
+  "accounts.reason": "Motif",
+  "accounts.reason.other": "Autre",
+  "accounts.reason.spam": "Spam",
+  "accounts.reason.harassment": "Harcèlement",
+  "accounts.reason.copyright": "Droit d’auteur",
+  "accounts.reason.illegal": "Contenu illégal",
+  "accounts.takeDownAll":
+    "Retirer aussi toutes les recettes qu’il a publiées. Rétablir le compte ne les fait pas revenir.",
+  "accounts.confirm": "Suspendre le compte",
+  "accounts.suspending": "Suspension du compte",
+  "accounts.cancel": "Annuler",
+  "accounts.suspended_one":
+    "{{name}} est suspendu. {{count}} session terminée.",
+  "accounts.suspended_other":
+    "{{name}} est suspendu. {{count}} sessions terminées.",
+  "accounts.suspended_many":
+    "{{name}} est suspendu. {{count}} sessions terminées.",
+  "accounts.takenDown_one": "{{count}} document retiré.",
+  "accounts.takenDown_other": "{{count}} documents retirés.",
+  "accounts.takenDown_many": "{{count}} documents retirés.",
+  "accounts.unsuspended": "{{name}} peut de nouveau se connecter.",
+  "accounts.more": "Afficher plus de comptes",
+  "accounts.failed": "Cela n’a pas fonctionné ({{error}}). Réessayez.",
   "server.terms":
     "Se connecter pour la première fois crée un compte sur ce serveur, soumis à ses <terms>conditions d’utilisation</terms>.",
   "usage.failed":

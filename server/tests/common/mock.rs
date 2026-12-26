@@ -60,6 +60,7 @@ pub struct Inner {
     pub takedowns: Vec<takedown::Model>,
     pub revocations: Vec<crisp_server::db::revocation::Model>,
     pub suspensions: Vec<suspension::Model>,
+    pub sign_ins: HashMap<String, i64>,
     pub actions: Vec<moderation_action::Model>,
     pub suggestions: Vec<crisp_server::db::ingredient_suggestion::Model>,
     pub oidc: OidcTables,
@@ -252,11 +253,8 @@ impl Storage for MockStorage {
 
     async fn create_session(&self, session: session::ActiveModel) -> Result<(), DbErr> {
         self.check("create_session")?;
-        self.inner
-            .lock()
-            .unwrap()
-            .sessions
-            .push(session_model(session));
+        let mut inner = self.inner.lock().unwrap();
+        inner.sessions.push(session_model(session));
         Ok(())
     }
 
@@ -410,6 +408,7 @@ impl Storage for MockStorage {
         }
         let removed = usage_of(&inner.bundles, usr_id);
         inner.accounts.retain(|a| a.usr_id != usr_id);
+        inner.sign_ins.remove(usr_id);
         cascade(&mut inner);
         inner.sessions.retain(|s| s.usr_id != usr_id);
         inner.challenges.retain(|c| c.usr_id != usr_id);

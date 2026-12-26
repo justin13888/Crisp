@@ -397,9 +397,9 @@ async fn the_moderation_migration_applies_and_reverts() {
 
     Migrator::up(&scoped, None).await.expect("every migration");
     assert_eq!(tables(&scoped).await, 6);
-    Migrator::down(&scoped, Some(3))
+    Migrator::down(&scoped, Some(4))
         .await
-        .expect("revert bundle order, devices, and oidc");
+        .expect("revert sign-ins, bundle order, devices, and oidc");
     assert_eq!(tables(&scoped).await, 6, "nor are their tables");
     Migrator::down(&scoped, Some(1))
         .await
