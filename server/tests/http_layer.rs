@@ -1,6 +1,6 @@
 //! The HTTP layer over a real socket: the listener's timeouts and connection
-//! cap, the bound on uploads held open, the trusted-proxy model the
-//! per-address rate limits key by, and the security headers every response
+//! cap, the body cap, the bound on uploads held open, the trusted-proxy model
+//! the per-address rate limits key by, and the security headers every response
 //! carries.
 //!
 //! Each test serves the real router over mock storage through the configured
@@ -20,6 +20,8 @@ use common::{Harness, MockStorage, test_config};
 use crisp_core::sign::SecretKeySet;
 use crisp_server::config::{Config, ConnectionLimits, ProxyTrust};
 use crisp_server::limits::{Budget, UploadLimits};
+use crisp_server::moderation::reports::MAX_DETAIL_CHARS;
+use crisp_server::routes::MAX_BODY_BYTES;
 use crisp_server::state::App;
 use kynos::http::StatusCode;
 use kynos::server::Running;
@@ -117,6 +119,83 @@ async fn connections_past_the_cap_wait_until_one_closes() {
     // ...and is once the first closes.
     drop(first);
     assert_eq!(status(&read_to_close(&mut second).await), 200);
+}
+
+/// Every operation that reads a body before it knows who is asking.
+const ANONYMOUS: [(&str, &str); 8] = [
+    ("auth/register", "application/json"),
+    ("auth/challenge", "application/json"),
+    ("auth/login", "application/json"),
+    ("auth/devices/login", "application/json"),
+    ("auth/oidc/start", "application/json"),
+    ("auth/oidc/register", "application/json"),
+    ("auth/oidc/login", "application/json"),
+    (
+        "auth/oidc/backchannel-logout",
+        "application/x-www-form-urlencoded",
+    ),
+];
+
+/// The head of a `POST` whose body is framed by `framing`.
+fn post_head(path: &str, media_type: &str, framing: &str) -> String {
+    format!(
+        "POST /api/v1/{path} HTTP/1.1\r\nHost: crisp.test\r\nContent-Type: {media_type}\r\n\
+         {framing}\r\nConnection: close\r\n\r\n"
+    )
+}
+
+#[tokio::test]
+async fn an_anonymous_body_over_the_cap_is_refused_before_it_is_finished() {
+    let (address, _server) = serve(test_config()).await;
+    let over = MAX_BODY_BYTES + 1;
+    for (path, media_type) in ANONYMOUS {
+        // A declared length is refused from the head alone.
+        let sized = post_head(path, media_type, &format!("Content-Length: {over}"));
+        let answer = exchange(address, &sized).await;
+        assert_eq!(status(&answer), 413, "{path}: {answer}");
+
+        // Without one, the body is refused at the first byte past the cap,
+        // here with the end of the body never sent.
+        let mut chunked = post_head(path, media_type, CHUNKED);
+        chunked.push_str(&format!("{over:x}\r\n"));
+        chunked.push_str(&"x".repeat(usize::try_from(over).expect("fits")));
+        let answer = exchange(address, &chunked).await;
+        assert_eq!(status(&answer), 413, "{path}: {answer}");
+    }
+}
+
+#[test]
+fn unfinished_bodies_on_every_connection_fit_the_deployed_memory_limit() {
+    // `deploy/base` gives the server 1 GiB. An eighth of it leaves room for
+    // the uploads and downloads (docs/deployment.md, "Memory"). A body's
+    // buffer grows by doubling, so it can be twice the body.
+    let connections = ConnectionLimits::default().max_connections.get() as u64;
+    assert!(connections * 2 * MAX_BODY_BYTES <= (1 << 30) / 8);
+}
+
+#[tokio::test]
+async fn the_body_cap_admits_the_largest_report_and_leaves_uploads_alone() {
+    let h = Harness::new();
+    let author = SecretKeySet::from_seed(&[83; 32]);
+    let token = h.register_and_login(&author, "dora").await;
+
+    // Every character outside the basic plane, and escaped: 12 bytes each.
+    let detail = "\\ud83c\\udf72".repeat(MAX_DETAIL_CHARS);
+    let report = format!(r#"{{"doc_id":"doc1none","category":"spam","detail":"{detail}"}}"#);
+    let response = h
+        .client
+        .post("/api/v1/reports")
+        .bearer(&token)
+        .body("application/json", report)
+        .send()
+        .await;
+    // Read, parsed, and looked up: there is no such document.
+    response.assert_status(StatusCode::NOT_FOUND);
+
+    // An upload past the cap is read, and refused only for not being a bundle.
+    let upload = vec![0; usize::try_from(MAX_BODY_BYTES).expect("fits") + 1];
+    let response = h.publish(&token, upload).await;
+    response.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 /// A server under `config` that `alice`, `bob`, and `carol` have accounts on,

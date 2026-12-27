@@ -87,8 +87,8 @@ pub async fn published(
 }
 
 /// Sends the five body rejections kynos declares, authenticated with
-/// `token`: 400 (syntax), 408 (stalled), 413 (over 2 MiB), 415 (media type),
-/// 422 (schema).
+/// `token`: 400 (syntax), 408 (stalled), 413 (over the body cap),
+/// 415 (media type), 422 (schema).
 pub(super) async fn json_rejections(h: &Harness, token: &str, path: &str) {
     let path = format!("/api/v1{path}");
     let send = |content_type: &'static str, body: String| {
@@ -106,7 +106,7 @@ pub(super) async fn json_rejections(h: &Harness, token: &str, path: &str) {
         (
             send(
                 "application/json",
-                format!("{{\"pad\":\"{}\"}}", "x".repeat(3 << 20)),
+                format!("{{\"pad\":\"{}\"}}", "x".repeat(super::OVERSIZE)),
             )
             .await,
             StatusCode::PAYLOAD_TOO_LARGE,

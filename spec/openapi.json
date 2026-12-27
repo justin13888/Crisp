@@ -2784,7 +2784,7 @@
                 }
               }
             },
-            "description": "Payload Too Large"
+            "description": "Payload Too Large; the request body exceeds the configured limit"
           },
           "415": {
             "content": {
@@ -3997,7 +3997,7 @@
                 }
               }
             },
-            "description": "Payload Too Large"
+            "description": "Payload Too Large; the request body exceeds the configured limit"
           },
           "415": {
             "content": {
@@ -4675,7 +4675,7 @@
                 }
               }
             },
-            "description": "Payload Too Large"
+            "description": "Payload Too Large; the request body exceeds the configured limit"
           },
           "415": {
             "content": {
@@ -5061,7 +5061,7 @@
                 }
               }
             },
-            "description": "Payload Too Large"
+            "description": "Payload Too Large; the request body exceeds the configured limit"
           },
           "415": {
             "content": {
@@ -5598,7 +5598,7 @@
                 }
               }
             },
-            "description": "Payload Too Large"
+            "description": "Payload Too Large; the request body exceeds the configured limit"
           },
           "415": {
             "content": {
@@ -6246,7 +6246,7 @@
                 }
               }
             },
-            "description": "Payload Too Large"
+            "description": "Payload Too Large; the request body exceeds the configured limit"
           },
           "415": {
             "content": {
@@ -6671,7 +6671,7 @@
                 }
               }
             },
-            "description": "Payload Too Large"
+            "description": "Payload Too Large; the request body exceeds the configured limit"
           },
           "415": {
             "content": {
@@ -7097,7 +7097,7 @@
                 }
               }
             },
-            "description": "Payload Too Large"
+            "description": "Payload Too Large; the request body exceeds the configured limit"
           },
           "415": {
             "content": {
@@ -7815,7 +7815,7 @@
                 }
               }
             },
-            "description": "Payload Too Large"
+            "description": "Payload Too Large; the request body exceeds the configured limit"
           },
           "415": {
             "content": {
@@ -8458,7 +8458,7 @@
                 }
               }
             },
-            "description": "Payload Too Large"
+            "description": "Payload Too Large; the request body exceeds the configured limit"
           },
           "415": {
             "content": {
@@ -9025,7 +9025,7 @@
                 }
               }
             },
-            "description": "Payload Too Large"
+            "description": "Payload Too Large; the request body exceeds the configured limit"
           },
           "415": {
             "content": {
@@ -9445,7 +9445,7 @@
                 }
               }
             },
-            "description": "Payload Too Large"
+            "description": "Payload Too Large; the request body exceeds the configured limit"
           },
           "415": {
             "content": {
@@ -9781,7 +9781,7 @@
                 }
               }
             },
-            "description": "Payload Too Large"
+            "description": "Payload Too Large; the request body exceeds the configured limit"
           },
           "415": {
             "content": {
@@ -10201,7 +10201,7 @@
                 }
               }
             },
-            "description": "Payload Too Large"
+            "description": "Payload Too Large; the request body exceeds the configured limit"
           },
           "415": {
             "content": {
@@ -12700,7 +12700,7 @@
                 }
               }
             },
-            "description": "Payload Too Large"
+            "description": "Payload Too Large; the request body exceeds the configured limit"
           },
           "415": {
             "content": {
@@ -13658,7 +13658,7 @@
                 }
               }
             },
-            "description": "Payload Too Large"
+            "description": "Payload Too Large; the request body exceeds the configured limit"
           },
           "415": {
             "content": {

@@ -46,7 +46,7 @@ What the ingress enforces and what the server does:
 | TLS, certificates, `Strict-Transport-Security` | ingress | The server never terminates TLS and cannot know the client's scheme. |
 | HTTP/2 and HTTP/3 to clients | ingress | The server speaks HTTP/1.1 to the ingress only ([Protocol](#protocol)). |
 | Total time to read a request body | ingress | The ingress buffers or times the whole body; the server only bounds idle gaps. |
-| Request body size | both | The ingress caps it a little above `CRISP_MAX_BUNDLE_BYTES` (16 MiB), so an oversized upload still reaches the server's documented `413` problem; the server's cap is the authority. |
+| Request body size | both | The ingress caps it a little above `CRISP_MAX_BUNDLE_BYTES` (16 MiB), so an oversized upload still reaches the server's documented `413` problem; the server's cap is the authority. Every body but an upload is capped at 64 KiB, by the server alone ([Memory](#memory)). |
 | Request-head, body-idle, and response-idle timeouts, connection cap | both | The server's own limits (`CRISP_HEADER_TIMEOUT_SECS`, `CRISP_BODY_IDLE_TIMEOUT_SECS`, `CRISP_RESPONSE_IDLE_TIMEOUT_SECS`, `CRISP_MAX_CONNECTIONS`) still hold if the ingress is misconfigured. |
 | Uploads in flight (`CRISP_MAX_UPLOADS`, `CRISP_MAX_UPLOADS_PER_ACCOUNT`) | server | They protect the server's memory, and only it knows the account; an ingress that buffers bodies also keeps slow uploads from holding them ([Memory](#memory)). |
 | Downloads in flight (`CRISP_MAX_DOWNLOADS`, `CRISP_MAX_DOWNLOADS_PER_CLIENT`) | server | They protect the same memory; an ingress that buffers responses keeps slow readers from holding them ([Memory](#memory)). |
@@ -281,8 +281,8 @@ Set five values together:
 - `CRISP_MAX_BUNDLE_BYTES`, the most one upload can be;
 - `CRISP_MAX_UPLOADS`, how many of those there can be;
 - `CRISP_MAX_DOWNLOADS`, how many bundles can be on their way out;
-- `CRISP_MAX_CONNECTIONS`, how many clients can leave an answer unread, 512 in
-  `deploy/base`.
+- `CRISP_MAX_CONNECTIONS`, how many clients can leave an answer unread or a
+  request unfinished, 512 in `deploy/base`.
 
 An upload held open takes about its own size. Publishing it takes about nine
 times that for a moment, because the server decodes, endorses, and stores it:
@@ -300,6 +300,12 @@ at 0.2 GB, eight at 0.4 GB. A thousand connections that each left a bundle of
 60 kB unread, small enough to free its slot, held 0.16 GB. Together the bounds
 in `deploy/base` come to about 1 GB, so raise the limit before raising any of
 them.
+
+Every request body but an upload is capped at 64 KiB, which no variable
+changes. Most are read before the server knows who is asking, so a client
+without an account can hold one unfinished on each connection. Its buffer grows
+by doubling, so allow 128 KiB for each: 64 MiB for the 512 connections of
+`deploy/base`, counted in its 1 GB.
 
 `deploy/base` also sets `MALLOC_MMAP_THRESHOLD_=1048576`, which the C library
 reads. Without it the allocator keeps large buffers after they are freed, and a
