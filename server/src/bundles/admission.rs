@@ -114,15 +114,20 @@ impl From<Refusal> for AdmissionError {
 )]
 pub struct UploadToken;
 
+/// Admits uploads: resolves the session as [`SessionAuthenticator`] does, then
+/// holds its account to the upload limits.
+#[derive(Debug)]
+pub struct UploadAuthenticator;
+
 impl Authenticates<UploadToken> for App {
-    type Authenticator = SessionAuthenticator;
+    type Authenticator = UploadAuthenticator;
 
     fn authenticator(&self) -> &Self::Authenticator {
-        &self.sessions
+        &UploadAuthenticator
     }
 }
 
-impl Authenticator<UploadToken, App> for SessionAuthenticator {
+impl Authenticator<UploadToken, App> for UploadAuthenticator {
     type Error = AdmissionError;
 
     async fn authenticate(
@@ -131,7 +136,7 @@ impl Authenticator<UploadToken, App> for SessionAuthenticator {
         _head: Head<'_>,
         context: &App,
     ) -> Result<AdmittedUpload, AdmissionError> {
-        let caller = Self::account(presented, context).await?;
+        let caller = SessionAuthenticator::account(presented, context).await?;
         let usr_id = &caller.account.usr_id;
         let slot = context.uploads.take(usr_id)?;
         context.throttle.check(Operation::Publish, usr_id).await?;
