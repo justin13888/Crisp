@@ -11,13 +11,18 @@ clippy = true # cargo clippy --workspace --all-targets -D warnings
 test = "cargo" # cargo test --workspace (CI does not use nextest)
 features = "default" # CI passes no feature flags
 docs = false # CI does not run rustdoc
-deny = false # no cargo-deny in CI
-advisories = false # no advisory scan in CI
+deny = false # CI checks no bans, licenses or sources
+advisories = true # just advisories
 msrv = false
 semver = false
 powerset = false
 unused-deps = false
 coverage = 0 # the Coverage job reports without a threshold
+
+# Baselined by default, which would let an advisory that master already has
+# pass; the Dependency advisories job fails on it.
+[baseline]
+"rust.advisories" = false
 
 [js]
 package-manager = "bun"

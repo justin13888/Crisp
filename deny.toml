@@ -1,0 +1,22 @@
+# cargo-deny configuration, for the advisory scan (`just advisories`).
+#
+# The scan fails on any RustSec advisory that applies to Cargo.lock:
+# vulnerabilities, unsound crates and unmaintained crates. A yanked version
+# only warns.
+
+[advisories]
+# Transitive crates too; the default reports only direct dependencies.
+unsound = "all"
+# An exception that no longer matches anything must be removed.
+unused-ignored-advisory = "deny"
+
+# Exceptions, for advisories with no fixed version Crisp can move to. Each
+# says why Crisp is not exposed and what would let the exception go.
+[[advisories.ignore]]
+id = "RUSTSEC-2023-0071"
+reason = """\
+rsa 0.9, through openidconnect. The timing leak is of a private key, and \
+Crisp uses rsa only to verify ID token signatures with the provider's public \
+keys. The fix is in rsa 0.10, which openidconnect 4.1.0 does not accept: \
+remove this once a release of it does.\
+"""
