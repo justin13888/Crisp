@@ -991,7 +991,7 @@ dependencies = [
 
 [[package]]
 name = "crisp-core"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "argon2",
  "bech32",
@@ -1015,7 +1015,7 @@ dependencies = [
 
 [[package]]
 name = "crisp-ingredients"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "crisp-core",
  "csv",
@@ -1033,7 +1033,7 @@ dependencies = [
 
 [[package]]
 name = "crisp-mcp"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1066,7 +1066,7 @@ dependencies = [
 
 [[package]]
 name = "crisp-server"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1096,7 +1096,7 @@ dependencies = [
 
 [[package]]
 name = "crisp-smoke"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "color-eyre",
  "crisp-core",
@@ -1114,7 +1114,7 @@ dependencies = [
 
 [[package]]
 name = "crisp-wasm"
-version = "0.1.0-rc.1"
+version = "0.1.0-rc.2"
 dependencies = [
  "async-trait",
  "bytes",
