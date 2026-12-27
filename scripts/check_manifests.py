@@ -35,15 +35,29 @@ YQ = "docker.io/mikefarah/yq:4.55.1"
 KUBERNETES_VERSIONS = ("1.30.0", "1.38.0")
 # Commits, so a schema change upstream never changes a result here.
 KUBERNETES_SCHEMAS = (
-    "https://raw.githubusercontent.com/yannh/kubernetes-json-schema/"
-    "d1c4696e4196b30341bd6831f1eaead0585ce936/"
+    "yannh/kubernetes-json-schema/d1c4696e4196b30341bd6831f1eaead0585ce936/"
     "{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/"
-    "{{.ResourceKind}}{{.KindSuffix}}.json"
+    "{{.ResourceKind}}{{.KindSuffix}}"
 )
 CRD_SCHEMAS = (
-    "https://raw.githubusercontent.com/datreeio/CRDs-catalog/"
-    "949aa8790a8382b195262b7b0655f7c91989fb62/"
-    "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
+    "datreeio/CRDs-catalog/949aa8790a8382b195262b7b0655f7c91989fb62/"
+    "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}"
+)
+# Where each kind is looked for, in order. The first names the right catalogue
+# for everything in deploy/, because kubeconform caches no failed lookup; the
+# second is for an overlay that uses another built-in group. kubeconform takes
+# a location for a URL template only if it starts with "http" and ends in
+# "json", so neither end can be inside the condition.
+SCHEMA_LOCATIONS = tuple(
+    f"https://raw.githubusercontent.com/{path}.json"
+    for path in (
+        '{{if eq .Group "v1" "apps" "networking.k8s.io"}}'
+        + KUBERNETES_SCHEMAS
+        + "{{else}}"
+        + CRD_SCHEMAS
+        + "{{end}}",
+        KUBERNETES_SCHEMAS,
+    )
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -266,15 +280,21 @@ def violations(resources: Sequence[Resource]) -> list[str]:
 
 
 class Tools:
-    """The containerised tools, over a copy of ``deploy/``."""
+    """The containerised tools, over a copy of ``deploy/``.
 
-    def __init__(self, engine: str, deploy: Path) -> None:
+    Every validation shares the schemas in ``schemas``, an existing directory:
+    fetching them again for each deployment is hundreds of requests, which the
+    host may refuse.
+    """
+
+    def __init__(self, engine: str, deploy: Path, schemas: Path) -> None:
         self._engine = engine
         self._deploy = deploy
+        self._schemas = schemas
 
-    def _run(self, image: str, *args: str, stdin: str = "", mount: bool = False) -> str:
-        volume = ["-v", f"{self._deploy}:/deploy:ro,z"] if mount else []
-        command = [self._engine, "run", "--rm", "-i", *volume, image, *args]
+    def _run(self, image: str, *args: str, stdin: str = "", volume: str = "") -> str:
+        volumes = ["-v", volume] if volume else []
+        command = [self._engine, "run", "--rm", "-i", *volumes, image, *args]
         done = subprocess.run(command, input=stdin, capture_output=True, text=True, check=False)
         if done.returncode != 0:
             raise RuntimeError(f"{image} failed:\n{done.stdout}{done.stderr}".rstrip())
@@ -282,14 +302,18 @@ class Tools:
 
     def render(self, directory: str) -> str:
         """The manifests of the kustomization in ``directory``, as YAML."""
-        return self._run(KUSTOMIZE, "build", f"/deploy/{directory}", mount=True)
+        volume = f"{self._deploy}:/deploy:ro,z"
+        return self._run(KUSTOMIZE, "build", f"/deploy/{directory}", volume=volume)
 
     def validate(self, manifests: str) -> None:
         """Raises unless every resource matches its schema."""
+        locations = [arg for place in SCHEMA_LOCATIONS for arg in ("-schema-location", place)]
+        cache = f"{self._schemas}:/schemas:z"
         for version in KUBERNETES_VERSIONS:
-            locations = ["-schema-location", KUBERNETES_SCHEMAS, "-schema-location", CRD_SCHEMAS]
-            options = ["-strict", "-summary", "-kubernetes-version", version]
-            summary = self._run(KUBECONFORM, *options, *locations, "-", stdin=manifests)
+            options = ["-strict", "-summary", "-cache", "/schemas", "-kubernetes-version", version]
+            summary = self._run(
+                KUBECONFORM, *options, *locations, "-", stdin=manifests, volume=cache
+            )
             if "Skipped: 0" not in summary or summary.startswith("Summary: 0 "):
                 raise RuntimeError(f"{KUBECONFORM} did not check everything: {summary}")
 
@@ -328,7 +352,9 @@ def main(overlays: Sequence[str]) -> int:
         shutil.copytree(source, deploy)
         # TemporaryDirectory is 0700, which a non-root container user cannot enter.
         Path(scratch).chmod(0o755)
-        tools = Tools(engine, deploy)
+        schemas = Path(scratch) / "schemas"
+        schemas.mkdir()
+        tools = Tools(engine, deploy, schemas)
         directories = [write_combination(deploy, components) for components in combinations()]
         for directory in [*directories, *EXAMPLES, *named]:
             try:

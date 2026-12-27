@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import copy
+import subprocess
 import unittest
+from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import check_manifests as gate
 
@@ -277,6 +280,29 @@ class Combinations(unittest.TestCase):
     def test_no_example_is_left_out(self) -> None:
         overlays = (gate.REPO_ROOT / "deploy/overlays").glob("example*")
         self.assertEqual(set(gate.EXAMPLES), {f"overlays/{path.name}" for path in overlays})
+
+
+class Validation(unittest.TestCase):
+    def validate(self, *results: tuple[int, str]) -> list[list[str]]:
+        """The commands run, when each ends with the status and output given."""
+        done = [subprocess.CompletedProcess([], code, out, "") for code, out in results]
+        tools = gate.Tools("engine", Path("/deploy"), Path("/kept"))
+        with mock.patch.object(subprocess, "run", side_effect=done) as run:
+            tools.validate("manifests")
+        return [call.args[0] for call in run.call_args_list]
+
+    def test_every_run_shares_the_fetched_schemas(self) -> None:
+        good = (0, "Summary: 1 resource found - Valid: 1, Skipped: 0")
+        commands = self.validate(good, good)
+        self.assertEqual(len(commands), len(gate.KUBERNETES_VERSIONS))
+        for command in commands:
+            self.assertIn("/kept:/schemas:z", command)
+            self.assertEqual(command[command.index("-cache") + 1], "/schemas")
+
+    def test_a_failed_or_partial_validation_is_refused(self) -> None:
+        for result in ((1, "invalid"), (0, "Summary: 1 resource found - Skipped: 1")):
+            with self.assertRaises(RuntimeError):
+                self.validate(result)
 
 
 if __name__ == "__main__":
