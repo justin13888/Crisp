@@ -9,7 +9,7 @@ use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::{Harness, assert_code, build_recipe_bundle, test_config};
+use common::{Fault, Harness, assert_code, build_recipe_bundle, test_config};
 use crisp_core::sign::SecretKeySet;
 use crisp_server::limits::{Budget, Decision, Limiter, Operation};
 use crisp_server::search::MAX_OFFSET;
@@ -79,6 +79,32 @@ async fn publishes_are_counted_per_account() {
     h.publish(&bob_token, bundle)
         .await
         .assert_status(StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn reports_are_counted_per_account_before_the_document_is_looked_up() {
+    let mut config = test_config();
+    config.http.limits.report = Budget::new(NonZeroU32::MIN, Duration::from_secs(3600));
+    let h = Harness::with_config(config);
+    let alice = SecretKeySet::from_seed(&[74u8; 32]);
+    let bob = SecretKeySet::from_seed(&[75u8; 32]);
+    let alice_token = h.register_and_login(&alice, "alice").await;
+    let bob_token = h.register_and_login(&bob, "bob").await;
+    let report = json!({ "doc_id": "rcp1none", "category": "spam" });
+    let file = |token: &str| {
+        let request = h.client.post("/api/v1/reports").bearer(token);
+        request.json(&report).send()
+    };
+
+    file(&alice_token)
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+    // With the lookup failing, only a report refused before it answers 429.
+    h.storage.inject("bundle_published", Fault::Db);
+    assert_throttled(&file(&alice_token).await);
+    file(&bob_token)
+        .await
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 #[tokio::test]

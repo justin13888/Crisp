@@ -13,6 +13,7 @@
 //! | `POST /auth/login`                     | client IP        | 30 / min   |
 //! | `POST /bundles`                        | account `usr…`   | 60 / hour  |
 //! | `POST /ingredients/suggestions`        | account `usr…`   | 20 / hour  |
+//! | `POST /reports`                        | account `usr…`   | 20 / hour  |
 //! | `POST /auth/devices/login` (new code)  | account `usr…`   | 10 / hour  |
 //! | `POST /auth/devices/{review,approve}`  | account `usr…`   | 20 / 10 min |
 //! | `GET /recipes`, `GET /search` (shared) | client IP        | 120 / min  |
@@ -106,6 +107,8 @@ pub enum Operation {
     Publish,
     /// `POST /ingredients/suggestions`, keyed by account.
     Suggest,
+    /// `POST /reports`, keyed by account.
+    Report,
     /// `GET /recipes` and `GET /search` together, keyed by client IP.
     Query,
 }
@@ -123,6 +126,7 @@ impl Operation {
             Self::DeviceApprove => "device_approve",
             Self::Publish => "publish",
             Self::Suggest => "suggest",
+            Self::Report => "report",
             Self::Query => "query",
         }
     }
@@ -220,6 +224,8 @@ pub struct RateLimits {
     pub publish: Budget,
     /// `POST /ingredients/suggestions` (`CRISP_LIMIT_SUGGEST`).
     pub suggest: Budget,
+    /// `POST /reports` (`CRISP_LIMIT_REPORT`).
+    pub report: Budget,
     /// `GET /recipes` and `GET /search` (`CRISP_LIMIT_QUERY`).
     pub query: Budget,
 }
@@ -235,6 +241,7 @@ impl Default for RateLimits {
             device_approve: budget(20, 10 * 60),
             publish: budget(60, 60 * 60),
             suggest: budget(20, 60 * 60),
+            report: budget(20, 60 * 60),
             query: budget(120, 60),
         }
     }
@@ -253,6 +260,7 @@ impl RateLimits {
             Operation::DeviceApprove => self.device_approve,
             Operation::Publish => self.publish,
             Operation::Suggest => self.suggest,
+            Operation::Report => self.report,
             Operation::Query => self.query,
         }
     }

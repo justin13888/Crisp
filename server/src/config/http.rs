@@ -183,6 +183,7 @@ pub(super) fn rate_limits(set: &impl Fn(&str) -> Option<String>) -> eyre::Result
         device_approve: limit("CRISP_LIMIT_DEVICE_APPROVE", defaults.device_approve)?,
         publish: limit("CRISP_LIMIT_PUBLISH", defaults.publish)?,
         suggest: limit("CRISP_LIMIT_SUGGEST", defaults.suggest)?,
+        report: limit("CRISP_LIMIT_REPORT", defaults.report)?,
         query: limit("CRISP_LIMIT_QUERY", defaults.query)?,
     })
 }

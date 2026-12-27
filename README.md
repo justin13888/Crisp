@@ -120,6 +120,7 @@ startup. An empty file, like an empty variable, counts as unset.
 | `CRISP_LIMIT_DEVICE_APPROVE` | | `20/600` | Approval codes looked up and approved per account |
 | `CRISP_LIMIT_PUBLISH` | | `60/3600` | Uploads per account |
 | `CRISP_LIMIT_SUGGEST` | | `20/3600` | Ingredient-index suggestions per account |
+| `CRISP_LIMIT_REPORT` | | `20/3600` | Reports filed against documents per account |
 | `CRISP_LIMIT_QUERY` | | `120/60` | Browse and search requests per client IP, shared |
 | `CRISP_TRUSTED_PROXIES` | | none | Comma-separated proxy addresses or `address/prefix` networks whose forwarding header names the client: in a cluster, the pod CIDR ([trusted proxies](#ingress-and-client-addresses)); unset logs a WARN at startup |
 | `CRISP_PROXY_HEADER` | | `x-forwarded-for` | The header those proxies write: `x-forwarded-for` or `forwarded` (RFC 7239) |

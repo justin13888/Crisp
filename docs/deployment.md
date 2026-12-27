@@ -231,10 +231,12 @@ The server budgets its expensive operations and answers `429` with
 | `CRISP_LIMIT_LOGIN` | `30/60` | client IP |
 | `CRISP_LIMIT_PUBLISH` | `60/3600` | authenticated account |
 | `CRISP_LIMIT_SUGGEST` | `20/3600` | authenticated account (ingredient-index suggestions) |
+| `CRISP_LIMIT_REPORT` | `20/3600` | authenticated account (reports against documents) |
 | `CRISP_LIMIT_QUERY` | `120/60` | client IP (browse and search share it) |
 
-The per-username challenge budget and the per-account publish and suggestion
-budgets are unaffected by the ingress and can usually keep their defaults.
+The per-username challenge budget and the per-account publish, suggestion,
+and report budgets are unaffected by the ingress and can usually keep their
+defaults.
 
 The counters live in PostgreSQL (the `rate_limits` table), so every replica
 spends from the same budget and a restart or a reschedule forgets nothing.

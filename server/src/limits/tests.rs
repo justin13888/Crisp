@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::memory::MAX_TRACKED_KEYS;
 use super::*;
 
-const OPERATIONS: [Operation; 9] = [
+const OPERATIONS: [Operation; 10] = [
     Operation::Register,
     Operation::Challenge,
     Operation::ChallengePeer,
@@ -13,6 +13,7 @@ const OPERATIONS: [Operation; 9] = [
     Operation::Query,
     Operation::DeviceCode,
     Operation::DeviceApprove,
+    Operation::Report,
 ];
 
 /// Every operation allows `requests` per `secs`.
@@ -27,6 +28,7 @@ fn uniform(requests: u32, secs: u64) -> RateLimits {
         device_approve: b,
         publish: b,
         suggest: b,
+        report: b,
         query: b,
     }
 }
@@ -244,13 +246,14 @@ fn budget_of_selects_each_operation() {
         device_approve: budget(9, 1),
         publish: budget(4, 1),
         suggest: budget(7, 1),
+        report: budget(10, 1),
         query: budget(5, 1),
     };
     let counts: Vec<u32> = OPERATIONS
         .iter()
         .map(|operation| limits.of(*operation).requests.get())
         .collect();
-    assert_eq!(counts, [1, 2, 6, 3, 4, 7, 5, 8, 9]);
+    assert_eq!(counts, [1, 2, 6, 3, 4, 7, 5, 8, 9, 10]);
     assert_eq!(budget(0, 1).requests.get(), 1);
 }
 
@@ -275,7 +278,8 @@ fn default_budgets_match_the_documented_table() {
             (20, 3600),
             (120, 60),
             (10, 3600),
-            (20, 600)
+            (20, 600),
+            (20, 3600)
         ]
     );
 }
