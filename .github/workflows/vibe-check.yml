@@ -1,7 +1,5 @@
-# Non-required, side-by-side trial of vibe-check v0.2.0 next to ci.yml.
-# It changes nothing about how pull requests merge. Tracked by the issue
-# "Replace existing CI with vibe-check"; remove this file if the trial ends.
-name: vibe-check (trial)
+# Runs every check in vibe-check.toml, split into groups that run in parallel.
+name: vibe-check
 
 on:
   pull_request:
@@ -12,29 +10,63 @@ permissions:
   contents: read
 
 jobs:
-  vibe-check:
+  checks:
+    name: ${{ matrix.group }}
     runs-on: ubuntu-latest
-    # The PostgreSQL tests fail rather than skip where CI is set, so
-    # rust.test and rust.coverage need the same database ci.yml provides.
+    timeout-minutes: 30
+    strategy:
+      # Let every group report its failures.
+      fail-fast: false
+      matrix:
+        # Every check vibe-check.toml plans belongs in a group; the static
+        # group fails when one is missing. Checks that share a build share a
+        # group, since a group compiles from scratch.
+        include:
+          - group: static
+            checks:
+              - rust.fmt
+              - rust.advisories
+              - repo.command.file-size-test
+              - repo.command.file-size
+              - repo.command.dockerfiles
+              - repo.command.manifests
+              - repo.command.image-context
+          - group: lint
+            checks:
+              - rust.clippy
+              - repo.command.wasm-clippy
+              - repo.freshness.ingredients
+          - group: test
+            postgres: postgres:17-alpine
+            checks:
+              - rust.test
+          - group: postgres-18
+            postgres: postgres:18-alpine
+            checks:
+              - repo.command.postgres-18
+          - group: coverage
+            postgres: postgres:17-alpine
+            checks:
+              - rust.coverage
+          - group: client
+            client: true
+            checks:
+              - js
+              - repo.command.client-typecheck
+              - repo.command.client-build
+              - repo.command.client-e2e
+              - repo.command.wasm-test
+              - repo.freshness.wasm
+    # The PostgreSQL tests fail rather than skip where CI is set.
     services:
       postgres:
-        image: postgres:17-alpine
+        # A service with an empty image is not started.
+        image: ${{ matrix.postgres || '' }}
         env:
           POSTGRES_USER: crisp
           POSTGRES_PASSWORD: crisp
           POSTGRES_DB: crisp
         ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U crisp"
-          --health-interval 5s --health-timeout 5s --health-retries 10
-      # For repo.command.postgres-18, which names this port.
-      postgres-18:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_USER: crisp
-          POSTGRES_PASSWORD: crisp
-          POSTGRES_DB: crisp
-        ports: ["5433:5432"]
         options: >-
           --health-cmd "pg_isready -U crisp"
           --health-interval 5s --health-timeout 5s --health-retries 10
@@ -44,7 +76,7 @@ jobs:
       # The action caches ./target and has no switch for it. Building elsewhere
       # keeps gigabytes of build output out of the repository's 10 GB cache
       # limit, where they would evict ci.yml's caches. The cost: every run
-      # compiles the workspace from scratch.
+      # compiles from scratch.
       CARGO_TARGET_DIR: /tmp/vibe-check-target
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,15 +99,18 @@ jobs:
         with:
           tool: just,wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: matrix.client
       # The client's real-engine tests skip themselves without crisp-wasm, and
       # repo.freshness.wasm builds it only after they have run. The committed
       # declarations are put back so that every check sees the commit.
       - name: Build crisp-wasm for the client checks
+        if: matrix.client
         run: |
           just wasm
           git checkout -- client/src/generated
       # A repo.command cannot require js.install.
       - name: Install client dependencies and the Playwright browser
+        if: matrix.client
         working-directory: client
         run: |
           bun install --frozen-lockfile
@@ -86,7 +121,18 @@ jobs:
           # A push has no GITHUB_BASE_REF, and the default base would be the
           # pushed commit itself, so no change to this configuration would be
           # reported.
-          args: ${{ github.event_name == 'push' && format('--base {0}', github.event.before) || '' }}
+          args: >-
+            --check ${{ join(matrix.checks, ' --check ') }}
+            ${{ github.event_name == 'push' && format('--base {0}', github.event.before) || '' }}
+      # `--check` runs only what it names, so a check added to vibe-check.toml
+      # and to no group would never run.
+      - name: Every planned check is in a group
+        if: matrix.group == 'static'
+        run: |
+          mapfile -t grouped < <(yq '.jobs.checks.strategy.matrix.include[].checks[] | "--check=" + .' .github/workflows/vibe-check.yml)
+          vibe-check plan > "$RUNNER_TEMP/planned"
+          vibe-check plan "${grouped[@]}" > "$RUNNER_TEMP/grouped"
+          diff "$RUNNER_TEMP/planned" "$RUNNER_TEMP/grouped"
       # Empty when rust.coverage was served from the result cache.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.vibe-check.outputs.coverage-lcov != ''
@@ -96,8 +142,24 @@ jobs:
       # Playwright's traces of failed tests; its `github` reporter writes no
       # playwright-report.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: failure() && matrix.client
         with:
           name: vibe-check-playwright-traces
           path: client/test-results
           if-no-files-found: ignore
+
+  # One result for every group.
+  vibe-check:
+    # Without always(), a failed group would skip this job, and a skipped
+    # check counts as passed.
+    if: always()
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Every group passed
+        env:
+          RESULT: ${{ needs.checks.result }}
+        run: |
+          echo "Groups: $RESULT"
+          [ "$RESULT" = success ]

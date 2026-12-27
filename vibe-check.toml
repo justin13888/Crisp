@@ -84,13 +84,11 @@ command = ["just", "image-context-check"]
 
 # --- The Server database tests (PostgreSQL 18) job ---
 #
-# rust.test runs these on PostgreSQL 17. A check has no environment of its own
-# in this file, so `env` points this one at the workflow's second database.
-# cargo expands the `*` itself.
+# rust.test runs these on PostgreSQL 17. The workflow gives this check a job
+# of its own, whose database is PostgreSQL 18. cargo expands the `*` itself.
 [[repo.command]]
 name = "postgres-18"
 command = [
-  "env", "CRISP_TEST_DATABASE_URL=postgresql://crisp:crisp@localhost:5433/crisp",
   "cargo", "test", "-p", "crisp-server", "--test", "postgres*", "--test", "boot",
 ]
 group = "cargo"
