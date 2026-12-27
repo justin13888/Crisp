@@ -1,5 +1,5 @@
-//! Bundle publication, server endorsement, retrieval, and unpublishing
-//! (plan Stage 13/14; [`unpublish`]).
+//! Bundle publication, server endorsement, retrieval ([`retrieval`]), and
+//! unpublishing (plan Stage 13/14; [`unpublish`]).
 //!
 //! Publishing is where the server earns its trust role. A client uploads an
 //! author-signed `.crisp` file; the server runs the full `crisp-core` A–E
@@ -23,11 +23,10 @@ use kynos::http::media::OctetStream;
 use kynos::prelude::*;
 use sea_orm::ActiveValue::Set;
 
-use crate::auth::{AuthAccount, Reader, account_keyset};
+use crate::auth::{AuthAccount, account_keyset};
 use crate::db::bundle;
 use crate::error::{
-    BadRequest, Conflict, Internal, NotFound, QuotaExceeded, Removed, RemovedConflict, StorageFull,
-    VerificationFailed,
+    BadRequest, Conflict, Internal, QuotaExceeded, RemovedConflict, StorageFull, VerificationFailed,
 };
 use crate::index;
 use crate::operation_error;
@@ -37,9 +36,11 @@ use crate::storage::{BundleInsertError, InsertError, covering};
 use crate::util::now_epoch;
 
 pub mod admission;
+pub mod retrieval;
 pub mod unpublish;
 
 use admission::{AdmittedUpload, UploadToken};
+use retrieval::get_exact;
 
 operation_error! {
     /// What `POST /bundles` can fail with once its upload is admitted; see
@@ -64,37 +65,6 @@ impl From<Breach> for PublishError {
                 requested,
             } => StorageFull::new(limit, used, requested).into(),
         }
-    }
-}
-
-operation_error! {
-    /// What the bundle-retrieval operations can fail with.
-    pub enum FetchError { NotFound, Removed }
-}
-
-/// Answers a read that found no bundle: 410 `removed` when a tombstone of
-/// `doc_id` covers it (for the latest, any tombstone of the document; for a
-/// revision, one of the document or that revision), 404 otherwise.
-async fn missing(
-    storage: &Store,
-    doc_id: &str,
-    revision: Option<&str>,
-    absent: &'static str,
-) -> FetchError {
-    let tombstones = match storage.tombstones(doc_id).await {
-        Ok(tombstones) => tombstones,
-        Err(error) => return error.into(),
-    };
-    let governing = match revision {
-        Some(_) => covering(&tombstones, revision),
-        None => tombstones.last(),
-    };
-    match governing {
-        Some(tombstone) => {
-            tracing::debug!(doc_id, revision, reason = %tombstone.reason, "read of a taken-down document");
-            Removed::new(&tombstone.reason).into()
-        }
-        None => NotFound::new(absent).into(),
     }
 }
 
@@ -388,51 +358,4 @@ pub async fn publish(
     tracing::info!(%doc_id, revision = %stored.revision, kind = stored.kind, indexed, "bundle published");
     let answer = admission::held(endorsed_bytes, slot);
     Ok(Created::at(location, Binary::new(answer)))
-}
-
-/// Returns the latest endorsed bundle for a document.
-///
-/// Answers 410 `removed`, with the reason category, once an administrator
-/// has taken every remaining revision down.
-///
-/// Public unless `CRISP_READ_ACCESS=accounts`, which asks for a session.
-#[kynos::get("/bundles/{doc_id}")]
-#[tracing::instrument(level = "debug", skip(_reader, storage))]
-pub async fn get_latest(
-    _reader: Reader,
-    Inject(storage): Inject<Store>,
-    Path(path): Path<DocPath>,
-) -> Result<Binary<OctetStream>, FetchError> {
-    match storage.bundle_latest(&path.doc_id).await? {
-        Some(bundle) => Ok(Binary::new(bundle.raw)),
-        None => Err(missing(
-            &storage,
-            &path.doc_id,
-            None,
-            "no bundle with that document id",
-        )
-        .await),
-    }
-}
-
-/// Returns one exact endorsed revision of a document.
-///
-/// Answers 410 `removed`, with the reason category, when an administrator
-/// took the revision or its whole document down.
-///
-/// Public unless `CRISP_READ_ACCESS=accounts`, which asks for a session.
-#[kynos::get("/bundles/{doc_id}/{revision}")]
-#[tracing::instrument(level = "debug", skip(_reader, storage))]
-pub async fn get_exact(
-    _reader: Reader,
-    Inject(storage): Inject<Store>,
-    Path(path): Path<RevisionPath>,
-) -> Result<Binary<OctetStream>, FetchError> {
-    match storage.bundle_exact(&path.doc_id, &path.revision).await? {
-        Some(bundle) => Ok(Binary::new(bundle.raw)),
-        None => {
-            let absent = "no bundle with that document id and revision";
-            Err(missing(&storage, &path.doc_id, Some(&path.revision), absent).await)
-        }
-    }
 }

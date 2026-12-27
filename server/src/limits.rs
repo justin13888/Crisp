@@ -37,6 +37,7 @@
 //!
 //! A budget bounds how often an account uploads, not how many uploads it
 //! holds open; [`UploadSlots`] bounds those, per account and in total.
+//! [`DownloadSlots`] does the same for the bundles being sent, per client.
 
 use std::borrow::Cow;
 use std::num::NonZeroU32;
@@ -50,10 +51,12 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{ServiceUnavailable, TooManyRequests};
 
+mod downloads;
 mod memory;
 mod postgres;
 mod uploads;
 
+pub use downloads::{DownloadLimits, DownloadRefusal, DownloadSlot, DownloadSlots};
 pub use memory::{Clock, ManualClock, MemoryLimiter, SystemClock};
 pub use postgres::PgLimiter;
 pub use uploads::{UploadLimits, UploadRefusal, UploadSlot, UploadSlots};

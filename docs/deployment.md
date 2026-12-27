@@ -47,8 +47,9 @@ What the ingress enforces and what the server does:
 | HTTP/2 and HTTP/3 to clients | ingress | The server speaks HTTP/1.1 to the ingress only ([Protocol](#protocol)). |
 | Total time to read a request body | ingress | The ingress buffers or times the whole body; the server only bounds idle gaps. |
 | Request body size | both | The ingress caps it a little above `CRISP_MAX_BUNDLE_BYTES` (16 MiB), so an oversized upload still reaches the server's documented `413` problem; the server's cap is the authority. |
-| Request-head and body-idle timeouts, connection cap | both | The server's own limits (`CRISP_HEADER_TIMEOUT_SECS`, `CRISP_BODY_IDLE_TIMEOUT_SECS`, `CRISP_MAX_CONNECTIONS`) still hold if the ingress is misconfigured. |
+| Request-head, body-idle, and response-idle timeouts, connection cap | both | The server's own limits (`CRISP_HEADER_TIMEOUT_SECS`, `CRISP_BODY_IDLE_TIMEOUT_SECS`, `CRISP_RESPONSE_IDLE_TIMEOUT_SECS`, `CRISP_MAX_CONNECTIONS`) still hold if the ingress is misconfigured. |
 | Uploads in flight (`CRISP_MAX_UPLOADS`, `CRISP_MAX_UPLOADS_PER_ACCOUNT`) | server | They protect the server's memory, and only it knows the account; an ingress that buffers bodies also keeps slow uploads from holding them ([Memory](#memory)). |
+| Downloads in flight (`CRISP_MAX_DOWNLOADS`, `CRISP_MAX_DOWNLOADS_PER_CLIENT`) | server | They protect the same memory; an ingress that buffers responses keeps slow readers from holding them ([Memory](#memory)). |
 | Rate budgets (`CRISP_LIMIT_*`) | server | They key on the account and username as well as the address, which only the server knows; the ingress supplies the client address through `CRISP_TRUSTED_PROXIES` ([Client addresses](#client-addresses)). |
 | Who can reach the pod | NetworkPolicy | A forwarding header is believed only from the ingress, so nothing else may connect to the API port. |
 
@@ -249,35 +250,56 @@ briefly enforces both.
 ### Memory
 
 An upload stays in memory from its first byte until its answer has been sent,
-so how many are in flight at once decides how much memory the server needs. A
-client can hold one open for as long as it keeps sending a byte within
-`CRISP_BODY_IDLE_TIMEOUT_SECS`, and then for as long as it leaves the answer
-unread: the server has no write timeout. The ingress bounds both, so it must
-buffer or time the response as well as the request body. Traefik's buffering
-middleware and a Gateway route's `timeouts.request`, which the components in
-`deploy/` set, cover the response.
+and a downloaded bundle from when it is loaded until it has been sent. So how
+many of each are in flight at once decides how much memory the server needs.
 
-| Variable | Default | Past it, before the body is read |
+| Variable | Default | Past it |
 | --- | --- | --- |
-| `CRISP_MAX_UPLOADS` | `4` | `503` with `Retry-After` |
-| `CRISP_MAX_UPLOADS_PER_ACCOUNT` | `2` | `429` with `Retry-After` |
+| `CRISP_MAX_UPLOADS` | `4` | `503` with `Retry-After`, before the body is read |
+| `CRISP_MAX_UPLOADS_PER_ACCOUNT` | `2` | `429` with `Retry-After`, before the body is read |
+| `CRISP_MAX_DOWNLOADS` | `4` | waits up to 5 seconds, then `503` with `Retry-After` |
+| `CRISP_MAX_DOWNLOADS_PER_CLIENT` | `2` | waits up to 5 seconds, then `429` with `Retry-After` |
 
-These count one pod's uploads, not the deployment's: the memory is the pod's.
-The per-account bound keeps one account from taking every slot.
+These count one pod's, not the deployment's: the memory is the pod's. The
+per-account and per-client bounds keep one caller from taking every slot. A
+download counts against its client's address, because reading may need no
+account, so set `CRISP_TRUSTED_PROXIES` ([Client addresses](#client-addresses)):
+without it every client shares the ingress's two. A small bundle gives its slot
+back within milliseconds, so many downloads at once only take turns.
 
-Set three values together:
+A client can hold a slot for as long as it keeps sending a byte within
+`CRISP_BODY_IDLE_TIMEOUT_SECS`, and then keeps taking some of its answer within
+`CRISP_RESPONSE_IDLE_TIMEOUT_SECS`. One that takes nothing for that long is
+disconnected. Neither bounds the total time, and to the server the client is
+the ingress, so the ingress must also buffer or time both the request body and
+the response. Traefik's buffering middleware and a Gateway route's
+`timeouts.request`, which the components in `deploy/` set, cover the response.
+
+Set five values together:
 
 - the **memory limit** of the pod, 1 GiB in `deploy/base`;
 - `CRISP_MAX_BUNDLE_BYTES`, the most one upload can be;
-- `CRISP_MAX_UPLOADS`, how many of those there can be.
+- `CRISP_MAX_UPLOADS`, how many of those there can be;
+- `CRISP_MAX_DOWNLOADS`, how many bundles can be on their way out;
+- `CRISP_MAX_CONNECTIONS`, how many clients can leave an answer unread, 512 in
+  `deploy/base`.
 
 An upload held open takes about its own size. Publishing it takes about nine
 times that for a moment, because the server decodes, endorses, and stores it:
-about 150 MB for a bundle of 16 MiB. So the limit needs about
-`9 × CRISP_MAX_BUNDLE_BYTES × CRISP_MAX_UPLOADS`, and room for everything else:
-the four that `deploy/base` allows peaked at 0.7 GB when published together,
-eight at 1.2 GB. `CRISP_MAX_CONNECTIONS` does not bound uploads, so leave it to
-the number of clients.
+about 150 MB for a bundle of 16 MiB. A download takes about three times its
+size, for the bundle, the database connection that loaded it, and the socket:
+about 50 MB. The end of an answer frees its slot once the kernel has it, but the
+pod's limit still counts it until the client takes it. The server keeps that
+buffer small, so a connection holds at most about 0.2 MB outside the slots. So
+the limit needs about
+`(9 × CRISP_MAX_UPLOADS + 3 × CRISP_MAX_DOWNLOADS) × CRISP_MAX_BUNDLE_BYTES + 0.2 MB × CRISP_MAX_CONNECTIONS`,
+and room for everything else. The four uploads that `deploy/base` allows peaked
+at 0.7 GB when published together, eight at 1.2 GB. With 90 clients asking for
+a bundle of 16.7 MB and reading none of it, the four downloads it allows peaked
+at 0.2 GB, eight at 0.4 GB. A thousand connections that each left a bundle of
+60 kB unread, small enough to free its slot, held 0.16 GB. Together the bounds
+in `deploy/base` come to about 1 GB, so raise the limit before raising any of
+them.
 
 `deploy/base` also sets `MALLOC_MMAP_THRESHOLD_=1048576`, which the C library
 reads. Without it the allocator keeps large buffers after they are freed, and a
@@ -614,7 +636,7 @@ both ingress components out, and add to your overlay:
   [the one here](../deploy/components/gateway-api/network-policy.yaml) and
   change the namespace;
 - a limit on the total time to read a request body, and buffering or a time
-  limit for the response, so no client holds an upload's
+  limit for the response, so no client holds an upload's or a download's
   [memory](#memory) indefinitely.
 
 The gateway must offer TLS 1.3, which
@@ -1047,8 +1069,8 @@ per-replica pool as you add replicas rather than raising `max_connections`.
 
 Scale out for availability and request concurrency; scale up for
 verification, which is CPU-bound: raise the pod's CPU request (and
-`CRISP_VERIFY_CONCURRENCY` with it) and memory (and `CRISP_MAX_UPLOADS`,
-[Memory](#memory)). A HorizontalPodAutoscaler on
+`CRISP_VERIFY_CONCURRENCY` with it) and memory (and `CRISP_MAX_UPLOADS`
+and `CRISP_MAX_DOWNLOADS`, [Memory](#memory)). A HorizontalPodAutoscaler on
 CPU works, within the pool budget above.
 
 ## Observability

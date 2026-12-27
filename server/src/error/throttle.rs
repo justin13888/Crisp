@@ -1,5 +1,5 @@
 //! The refusals that ask the client to come back later: an exhausted
-//! rate-limit budget, and too many uploads in flight.
+//! rate-limit budget, and too many uploads or downloads in flight.
 
 use std::time::Duration;
 
@@ -7,8 +7,8 @@ use kynos::ApiError;
 
 use super::{PROBLEM_BASE, code};
 
-/// The `Retry-After` header a [`TooManyRequests`] or [`UploadsFull`] answer
-/// carries.
+/// The `Retry-After` header a [`TooManyRequests`], [`UploadsFull`], or
+/// [`DownloadsFull`] answer carries.
 #[derive(Debug, kynos::HeaderParams)]
 pub struct RetryAfter {
     /// Whole seconds until the request would be allowed (at least 1).
@@ -28,7 +28,7 @@ impl RetryAfter {
 }
 
 /// The caller exhausted an operation's rate-limit budget, or has too many
-/// uploads in flight (see [`crate::limits`]).
+/// uploads or downloads in flight (see [`crate::limits`]).
 #[derive(Debug, thiserror::Error, ApiError)]
 #[error("{detail}")]
 #[problem(
@@ -72,6 +72,18 @@ impl TooManyRequests {
         }
     }
 
+    /// A refusal of a download because the client's address already has
+    /// `limit` in flight. `wait` is a guess, as for an upload.
+    #[must_use]
+    pub fn downloads_in_flight(limit: usize, wait: Duration) -> Self {
+        Self {
+            detail: format!(
+                "this address already has {limit} downloads in flight; retry once one ends"
+            ),
+            retry: RetryAfter::new(wait),
+        }
+    }
+
     /// The `Retry-After` value, in whole seconds.
     #[must_use]
     pub const fn retry_after_secs(&self) -> u64 {
@@ -96,6 +108,33 @@ pub struct UploadsFull {
 }
 
 impl UploadsFull {
+    /// A refusal asking the client to retry after `wait`, rounded up to whole
+    /// seconds and never less than one.
+    #[must_use]
+    pub fn new(wait: Duration) -> Self {
+        Self {
+            retry: RetryAfter::new(wait),
+        }
+    }
+}
+
+/// The server is already sending as many bundles as `CRISP_MAX_DOWNLOADS`
+/// allows. The number is logged, never exposed, as for [`UploadsFull`].
+#[derive(Debug, thiserror::Error, ApiError)]
+#[error("the server is sending as many bundles as it can; retry later")]
+#[problem(
+    base = PROBLEM_BASE,
+    status = 503,
+    title = "Too many downloads in flight",
+    extension(code = code::UNAVAILABLE)
+)]
+pub struct DownloadsFull {
+    /// When the client should retry.
+    #[problem(headers)]
+    retry: RetryAfter,
+}
+
+impl DownloadsFull {
     /// A refusal asking the client to retry after `wait`, rounded up to whole
     /// seconds and never less than one.
     #[must_use]

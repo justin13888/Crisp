@@ -32,7 +32,8 @@ pub use database::{
 };
 pub use http::{
     ConnectionLimits, DEFAULT_BODY_IDLE_TIMEOUT_SECS, DEFAULT_HEADER_TIMEOUT_SECS,
-    DEFAULT_MAX_CONNECTIONS, HttpOptions, ProxyHeaderName, ProxyTrust, default_verify_concurrency,
+    DEFAULT_MAX_CONNECTIONS, DEFAULT_RESPONSE_IDLE_TIMEOUT_SECS, HttpOptions, ProxyHeaderName,
+    ProxyTrust, default_verify_concurrency,
 };
 pub use moderation::ModerationOptions;
 pub use observability::{DEFAULT_METRICS_BIND_ADDR, LogFormat, METRICS_OFF, ObservabilityOptions};
@@ -209,6 +210,7 @@ impl Config {
                 allowed_origins,
                 limits: http::rate_limits(&set)?,
                 uploads: http::upload_limits(&set)?,
+                downloads: http::download_limits(&set)?,
                 verify_concurrency,
                 proxies: http::proxy_trust(&set)?,
                 connections: http::connection_limits(&set)?,
@@ -306,6 +308,7 @@ mod tests {
             ("CRISP_PURGE_INTERVAL_SECS", "5"),
             ("CRISP_VERIFY_CONCURRENCY", "3"),
             ("CRISP_MAX_UPLOADS", "9"),
+            ("CRISP_MAX_DOWNLOADS", "11"),
             (
                 "CRISP_ALLOWED_ORIGINS",
                 "http://localhost:3000, https://crisp.example",
@@ -317,6 +320,7 @@ mod tests {
         assert_eq!(config.purge_interval_secs, 5);
         assert_eq!(config.http.verify_concurrency.get(), 3);
         assert_eq!(config.http.uploads.server.get(), 9);
+        assert_eq!(config.http.downloads.server.get(), 11);
         assert_eq!(
             config.http.allowed_origins,
             Some(vec![

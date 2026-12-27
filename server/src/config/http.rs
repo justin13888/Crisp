@@ -10,7 +10,7 @@ use kynos::http::forwarded::{Network, ProxyHeader, TrustedProxies};
 
 use super::DEFAULT_MAX_BUNDLE_BYTES;
 use super::parse::parse_budget;
-use crate::limits::{RateLimits, UploadLimits};
+use crate::limits::{DownloadLimits, RateLimits, UploadLimits};
 
 /// The default time a client has to send a request head, and the longest an
 /// idle keep-alive connection is held open: 30 seconds.
@@ -18,6 +18,9 @@ pub const DEFAULT_HEADER_TIMEOUT_SECS: u64 = 30;
 /// The default time a request body may go without a byte arriving before the
 /// request is answered 408: 30 seconds.
 pub const DEFAULT_BODY_IDLE_TIMEOUT_SECS: u64 = 30;
+/// The default time a client may take nothing of its answer before its
+/// connection is closed: 30 seconds.
+pub const DEFAULT_RESPONSE_IDLE_TIMEOUT_SECS: u64 = 30;
 /// The default cap on open connections.
 pub const DEFAULT_MAX_CONNECTIONS: usize = 1024;
 
@@ -38,6 +41,9 @@ pub struct HttpOptions {
     /// How many uploads may be in flight at once (`CRISP_MAX_UPLOADS`,
     /// `CRISP_MAX_UPLOADS_PER_ACCOUNT`).
     pub uploads: UploadLimits,
+    /// How many downloads may be in flight at once (`CRISP_MAX_DOWNLOADS`,
+    /// `CRISP_MAX_DOWNLOADS_PER_CLIENT`).
+    pub downloads: DownloadLimits,
     /// How many signature verifications and endorsements may run at once
     /// (`CRISP_VERIFY_CONCURRENCY`); see [`crate::state::CpuPool`].
     pub verify_concurrency: NonZeroUsize,
@@ -55,6 +61,7 @@ impl Default for HttpOptions {
             allowed_origins: None,
             limits: RateLimits::default(),
             uploads: UploadLimits::default(),
+            downloads: DownloadLimits::default(),
             verify_concurrency: default_verify_concurrency(),
             proxies: ProxyTrust::default(),
             connections: ConnectionLimits::default(),
@@ -137,6 +144,10 @@ pub struct ConnectionLimits {
     /// How long a request body may go without a byte arriving before the
     /// request is answered 408 (`CRISP_BODY_IDLE_TIMEOUT_SECS`).
     pub body_idle_timeout: Duration,
+    /// How long a client may take nothing of its answer before its
+    /// connection is closed (`CRISP_RESPONSE_IDLE_TIMEOUT_SECS`). Kept by the
+    /// kernel, on Linux only.
+    pub response_idle_timeout: Duration,
     /// The most connections open at once; more wait in the accept backlog
     /// (`CRISP_MAX_CONNECTIONS`). Each HTTP/1.1 connection carries one
     /// request at a time, so this also bounds the requests in flight.
@@ -148,6 +159,7 @@ impl Default for ConnectionLimits {
         Self {
             header_timeout: Duration::from_secs(DEFAULT_HEADER_TIMEOUT_SECS),
             body_idle_timeout: Duration::from_secs(DEFAULT_BODY_IDLE_TIMEOUT_SECS),
+            response_idle_timeout: Duration::from_secs(DEFAULT_RESPONSE_IDLE_TIMEOUT_SECS),
             max_connections: NonZeroUsize::new(DEFAULT_MAX_CONNECTIONS)
                 .unwrap_or(NonZeroUsize::MIN),
         }
@@ -175,6 +187,16 @@ pub(super) fn rate_limits(set: &impl Fn(&str) -> Option<String>) -> eyre::Result
     })
 }
 
+/// Reads the positive count `key` names through `set`.
+fn count(
+    set: &impl Fn(&str) -> Option<String>,
+    key: &str,
+    default: NonZeroUsize,
+) -> eyre::Result<NonZeroUsize> {
+    NonZeroUsize::new(super::parse_positive(key, set(key), default.get())?)
+        .ok_or_else(|| eyre!("{key} must be positive"))
+}
+
 /// Reads the bounds on uploads in flight through `set`.
 ///
 /// # Errors
@@ -182,13 +204,25 @@ pub(super) fn rate_limits(set: &impl Fn(&str) -> Option<String>) -> eyre::Result
 /// Returns an error if a bound is not a positive integer.
 pub(super) fn upload_limits(set: &impl Fn(&str) -> Option<String>) -> eyre::Result<UploadLimits> {
     let defaults = UploadLimits::default();
-    let count = |key: &str, default: NonZeroUsize| -> eyre::Result<NonZeroUsize> {
-        NonZeroUsize::new(super::parse_positive(key, set(key), default.get())?)
-            .ok_or_else(|| eyre!("{key} must be positive"))
-    };
     Ok(UploadLimits {
-        server: count("CRISP_MAX_UPLOADS", defaults.server)?,
-        per_account: count("CRISP_MAX_UPLOADS_PER_ACCOUNT", defaults.per_account)?,
+        server: count(set, "CRISP_MAX_UPLOADS", defaults.server)?,
+        per_account: count(set, "CRISP_MAX_UPLOADS_PER_ACCOUNT", defaults.per_account)?,
+    })
+}
+
+/// Reads the bounds on downloads in flight through `set`.
+///
+/// # Errors
+///
+/// Returns an error if a bound is not a positive integer.
+pub(super) fn download_limits(
+    set: &impl Fn(&str) -> Option<String>,
+) -> eyre::Result<DownloadLimits> {
+    let defaults = DownloadLimits::default();
+    Ok(DownloadLimits {
+        server: count(set, "CRISP_MAX_DOWNLOADS", defaults.server)?,
+        per_client: count(set, "CRISP_MAX_DOWNLOADS_PER_CLIENT", defaults.per_client)?,
+        ..defaults
     })
 }
 
@@ -205,16 +239,14 @@ pub(super) fn connection_limits(
             default.as_secs(),
         )?))
     };
-    let max_connections = super::parse_positive(
-        "CRISP_MAX_CONNECTIONS",
-        set("CRISP_MAX_CONNECTIONS"),
-        defaults.max_connections.get(),
-    )?;
     Ok(ConnectionLimits {
         header_timeout: secs("CRISP_HEADER_TIMEOUT_SECS", defaults.header_timeout)?,
         body_idle_timeout: secs("CRISP_BODY_IDLE_TIMEOUT_SECS", defaults.body_idle_timeout)?,
-        max_connections: NonZeroUsize::new(max_connections)
-            .ok_or_else(|| eyre!("CRISP_MAX_CONNECTIONS must be positive"))?,
+        response_idle_timeout: secs(
+            "CRISP_RESPONSE_IDLE_TIMEOUT_SECS",
+            defaults.response_idle_timeout,
+        )?,
+        max_connections: count(set, "CRISP_MAX_CONNECTIONS", defaults.max_connections)?,
     })
 }
 
@@ -265,161 +297,4 @@ fn parse_network(entry: &str) -> eyre::Result<Network> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::HashMap;
-
-    use super::*;
-
-    fn read<T>(
-        vars: &[(&str, &str)],
-        parse: impl Fn(&dyn Fn(&str) -> Option<String>) -> eyre::Result<T>,
-    ) -> eyre::Result<T> {
-        let map: HashMap<&str, &str> = vars.iter().copied().collect();
-        let set = |key: &str| {
-            map.get(key)
-                .map(|value| (*value).to_owned())
-                .filter(|value| !value.trim().is_empty())
-        };
-        parse(&set)
-    }
-
-    fn limits(vars: &[(&str, &str)]) -> eyre::Result<ConnectionLimits> {
-        read(vars, |set| connection_limits(&set))
-    }
-
-    fn trust(vars: &[(&str, &str)]) -> eyre::Result<ProxyTrust> {
-        read(vars, |set| proxy_trust(&set))
-    }
-
-    #[test]
-    fn connection_limits_default_when_unset() {
-        let limits = limits(&[]).unwrap();
-        assert_eq!(limits, ConnectionLimits::default());
-        assert_eq!(limits.header_timeout, Duration::from_secs(30));
-        assert_eq!(limits.body_idle_timeout, Duration::from_secs(30));
-        assert_eq!(limits.max_connections.get(), 1024);
-    }
-
-    #[test]
-    fn connection_limits_are_read_from_the_environment() {
-        let limits = limits(&[
-            ("CRISP_HEADER_TIMEOUT_SECS", "5"),
-            ("CRISP_BODY_IDLE_TIMEOUT_SECS", "7"),
-            ("CRISP_MAX_CONNECTIONS", "64"),
-        ])
-        .unwrap();
-        assert_eq!(limits.header_timeout, Duration::from_secs(5));
-        assert_eq!(limits.body_idle_timeout, Duration::from_secs(7));
-        assert_eq!(limits.max_connections.get(), 64);
-    }
-
-    #[test]
-    fn upload_limits_are_read_from_the_environment() {
-        let read_limits = |vars: &[(&str, &str)]| read(vars, |set| upload_limits(&set));
-        let defaults = read_limits(&[]).unwrap();
-        assert_eq!(defaults, UploadLimits::default());
-        assert_eq!((defaults.server.get(), defaults.per_account.get()), (4, 2));
-        let limits = read_limits(&[
-            ("CRISP_MAX_UPLOADS", "7"),
-            ("CRISP_MAX_UPLOADS_PER_ACCOUNT", "3"),
-        ])
-        .unwrap();
-        assert_eq!(limits.server.get(), 7);
-        assert_eq!(limits.per_account.get(), 3);
-        for key in ["CRISP_MAX_UPLOADS", "CRISP_MAX_UPLOADS_PER_ACCOUNT"] {
-            for bad in ["abc", "-5", "0", "1.5"] {
-                let error = read_limits(&[(key, bad)]).expect_err(&format!("{key}={bad}"));
-                assert!(error.to_string().contains(key), "{error}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_removed_http2_stream_cap_is_not_read() {
-        let limits = limits(&[("CRISP_MAX_STREAMS_PER_CONNECTION", "abc")]).unwrap();
-        assert_eq!(limits, ConnectionLimits::default());
-    }
-
-    #[test]
-    fn malformed_connection_limits_are_rejected_not_defaulted() {
-        for key in [
-            "CRISP_HEADER_TIMEOUT_SECS",
-            "CRISP_BODY_IDLE_TIMEOUT_SECS",
-            "CRISP_MAX_CONNECTIONS",
-        ] {
-            for bad in ["abc", "-5", "0", "1.5"] {
-                let error = limits(&[(key, bad)]).expect_err(&format!("{key}={bad}"));
-                assert!(error.to_string().contains(key), "{error}");
-            }
-        }
-    }
-
-    #[test]
-    fn nobody_is_trusted_by_default() {
-        let trust = trust(&[]).unwrap();
-        assert_eq!(trust, ProxyTrust::default());
-        assert!(trust.policy().trusts_nobody());
-    }
-
-    #[test]
-    fn trusting_nobody_warns_at_startup() {
-        let warning = trust(&[]).unwrap().startup_warning().unwrap();
-        assert!(warning.contains("CRISP_TRUSTED_PROXIES"), "{warning}");
-        assert!(warning.contains("pod CIDR"), "{warning}");
-    }
-
-    #[test]
-    fn a_trusted_ingress_network_does_not_warn() {
-        let trust = trust(&[("CRISP_TRUSTED_PROXIES", "10.244.0.0/16")]).unwrap();
-        assert_eq!(trust.startup_warning(), None);
-    }
-
-    #[test]
-    fn trusted_proxies_accept_networks_and_bare_addresses() {
-        let trust = trust(&[
-            ("CRISP_TRUSTED_PROXIES", "172.16.0.0/12, 127.0.0.1 ,::1"),
-            ("CRISP_PROXY_HEADER", "Forwarded"),
-        ])
-        .unwrap();
-        let shown: Vec<String> = trust.networks.iter().map(ToString::to_string).collect();
-        assert_eq!(shown, ["172.16.0.0/12", "127.0.0.1/32", "::1/128"]);
-        assert_eq!(trust.header, ProxyHeaderName::Forwarded);
-        assert_eq!(
-            trust.policy().to_string(),
-            "Forwarded from 172.16.0.0/12, 127.0.0.1/32, ::1/128"
-        );
-    }
-
-    #[test]
-    fn the_proxy_header_defaults_to_x_forwarded_for() {
-        let trust = trust(&[("CRISP_TRUSTED_PROXIES", "10.0.0.1")]).unwrap();
-        assert_eq!(trust.header, ProxyHeaderName::XForwardedFor);
-        assert_eq!(
-            trust.policy().to_string(),
-            "X-Forwarded-For from 10.0.0.1/32"
-        );
-    }
-
-    #[test]
-    fn the_x_forwarded_for_header_can_be_named_explicitly() {
-        let trust = trust(&[
-            ("CRISP_TRUSTED_PROXIES", "10.0.0.1"),
-            ("CRISP_PROXY_HEADER", " X-Forwarded-For "),
-        ])
-        .unwrap();
-        assert_eq!(trust.header, ProxyHeaderName::XForwardedFor);
-    }
-
-    #[test]
-    fn malformed_proxy_settings_are_rejected() {
-        for bad in ["0.0.0.0/0", "10.0.0.0/33", "proxy.local", "10.0.0.0/"] {
-            let error = trust(&[("CRISP_TRUSTED_PROXIES", bad)]).expect_err(bad);
-            assert!(
-                error.to_string().contains("CRISP_TRUSTED_PROXIES"),
-                "{error}"
-            );
-        }
-        let error = trust(&[("CRISP_PROXY_HEADER", "x-real-ip")]).unwrap_err();
-        assert!(error.to_string().contains("CRISP_PROXY_HEADER"), "{error}");
-    }
-}
+mod tests;
