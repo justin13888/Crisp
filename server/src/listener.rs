@@ -76,6 +76,22 @@ mod tests {
         }
     }
 
+    /// Linux only: it reports twice what was asked for, and other systems
+    /// count the buffer their own way.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_accepted_connection_has_the_bounded_send_buffer() {
+        let listeners = listen("127.0.0.1:0").await.unwrap();
+        let listener =
+            tokio::net::TcpListener::from_std(listeners[0].try_clone().unwrap()).unwrap();
+        let _client = tokio::net::TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (accepted, _) = listener.accept().await.unwrap();
+        let accepted = TcpSocket::from_std_stream(accepted.into_std().unwrap());
+        assert_eq!(accepted.send_buffer_size().unwrap(), 2 * 65_536);
+    }
+
     #[tokio::test]
     async fn an_address_in_use_or_malformed_is_refused() {
         let held = listen("127.0.0.1:0").await.unwrap();
