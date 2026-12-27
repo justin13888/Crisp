@@ -9,7 +9,7 @@
 mod common;
 mod pg;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use common::{RecipeSpec, build_recipe_bundle_with, now, platform, test_config};
 use crisp_core::sign::SecretKeySet;
@@ -290,6 +290,26 @@ async fn reports_are_capped_resolved_once_and_outlive_their_reporter() {
     assert_eq!(count(&db, "reports", "reporter", &usr_id).await, 0);
     let kept = report::Entity::find_by_id(first.id).one(&db).await.unwrap();
     assert_eq!(kept.expect("the report stays").reporter, None);
+}
+
+#[tokio::test]
+async fn whether_a_bundle_is_published_is_read_without_its_bytes() {
+    let Some(mut db) = connect("whether_a_bundle_is_published").await else {
+        return;
+    };
+    let c = client(db.clone());
+    let (author, _, token) = account(&c).await;
+    let (doc, rev) = publish(&c, &author, &token).await;
+    let statements = Arc::new(Mutex::new(Vec::new()));
+    let seen = statements.clone();
+    db.set_metric_callback(move |q| seen.lock().unwrap().push(q.statement.sql.clone()));
+    let storage = PgStorage::new(db);
+    assert!(storage.bundle_published(&doc, None).await.unwrap());
+    assert!(storage.bundle_published(&doc, Some(&rev)).await.unwrap());
+    assert!(!storage.bundle_published(&doc, Some("x")).await.unwrap());
+    assert!(!storage.bundle_published("x", Some(&rev)).await.unwrap());
+    let sql = statements.lock().unwrap();
+    assert!(sql.len() == 4 && sql.iter().all(|s| s.starts_with("SELECT 1 FROM")));
 }
 
 #[tokio::test]

@@ -5,7 +5,7 @@
 mod common;
 mod tour;
 
-use common::{Harness, assert_code, signed_profile};
+use common::{Fault, Harness, assert_code, signed_profile};
 use crisp_core::sign::SecretKeySet;
 use crisp_server::db::{bundle, suspension};
 use crisp_server::error::code;
@@ -411,6 +411,24 @@ async fn reports_are_queued_resolved_and_outlive_their_reporter() {
         assert_eq!(report["reporter"], Value::Null);
     }
     h.client.assert_conformance();
+}
+
+#[tokio::test]
+async fn filing_a_report_does_not_load_the_bundle() {
+    let (h, admin) = moderated().await;
+    put_bundle(&h, "rcp1doc", "rev1a", "usr1alice", 10);
+    h.storage.inject("bundle_latest", Fault::Db);
+    h.storage.inject("bundle_exact", Fault::Db);
+    for (doc_id, revision, status) in [
+        ("rcp1doc", None, StatusCode::OK),
+        ("rcp1doc", Some("rev1a"), StatusCode::OK),
+        ("rcp1doc", Some("rev1none"), StatusCode::NOT_FOUND),
+        ("rcp1none", None, StatusCode::NOT_FOUND),
+    ] {
+        let report = json!({ "doc_id": doc_id, "revision": revision, "category": "spam" });
+        let response = post(&h, &admin, "/reports", &report).await;
+        response.assert_status(status);
+    }
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 //! The rows the server's active models describe, for the in-memory store.
 
-use crisp_server::db::{account, session};
+use crisp_server::db::{account, bundle, session};
+use crisp_server::quota::Usage;
 use crisp_server::storage::session_digest;
 use sea_orm::ActiveValue;
 
@@ -32,5 +33,14 @@ pub(super) fn session_model(session: session::ActiveModel) -> session::Model {
         usr_id: taken(session.usr_id),
         created_at: taken(session.created_at),
         expires_at: taken(session.expires_at),
+    }
+}
+
+/// What `usr_id` stores among `bundles`.
+pub(super) fn usage_of(bundles: &[bundle::Model], usr_id: &str) -> Usage {
+    let own = bundles.iter().filter(|b| b.published_by == usr_id);
+    Usage {
+        bytes: own.clone().map(|b| b.size_bytes as u64).sum(),
+        bundles: own.count() as u64,
     }
 }

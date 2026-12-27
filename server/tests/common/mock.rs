@@ -18,16 +18,7 @@ use sea_orm::DbErr;
 
 use super::now;
 use super::oidc::{OidcTables, cascade};
-use super::rows::{account_model, session_model, taken};
-
-/// What `usr_id` stores among `bundles`.
-fn usage_of(bundles: &[bundle::Model], usr_id: &str) -> Usage {
-    let own = bundles.iter().filter(|b| b.published_by == usr_id);
-    Usage {
-        bytes: own.clone().map(|b| b.size_bytes as u64).sum(),
-        bundles: own.count() as u64,
-    }
-}
+use super::rows::{account_model, session_model, taken, usage_of};
 
 // ---------------------------------------------------------------------------
 // In-memory mock storage
@@ -436,6 +427,12 @@ impl Storage for MockStorage {
             .iter()
             .find(|b| b.doc_id == doc_id && b.revision == revision)
             .cloned())
+    }
+
+    async fn bundle_published(&self, doc_id: &str, revision: Option<&str>) -> Result<bool, DbErr> {
+        self.check("bundle_published")?;
+        Ok((self.inner.lock().unwrap().bundles.iter())
+            .any(|b| b.doc_id == doc_id && revision.is_none_or(|r| b.revision == r)))
     }
 
     async fn browse(&self, limit: u64, offset: u64) -> Result<Vec<recipe_index::Model>, DbErr> {
