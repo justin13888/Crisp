@@ -25,6 +25,7 @@ use crisp_server::config::Config;
 use crisp_server::db::bundle;
 use crisp_server::error::code;
 use crisp_server::limits::{Budget, DownloadLimits, RateLimits};
+use crisp_server::routes::MAX_BODY_BYTES;
 use crisp_server::state::App;
 use kynos::http::StatusCode;
 use kynos::test::{Coverage, TestClient, TestRequest, TestResponse};
@@ -66,9 +67,12 @@ pub async fn assert_stalled_body_times_out(request: TestRequest<'_, App>, media_
         .assert_status(StatusCode::REQUEST_TIMEOUT);
 }
 
+/// The length of a padding that takes any JSON body past [`MAX_BODY_BYTES`].
+pub const OVERSIZE: usize = MAX_BODY_BYTES as usize;
+
 /// Sends the five body rejections kynos declares on a JSON operation:
-/// 400 (syntax), 408 (stalled), 413 (over the 2 MiB default), 415 (media
-/// type), 422 (schema).
+/// 400 (syntax), 408 (stalled), 413 (over
+/// [`MAX_BODY_BYTES`]), 415 (media type), 422 (schema).
 pub async fn json_rejections(client: &TestClient<App>, path: &str) {
     client
         .post(path)
@@ -77,7 +81,7 @@ pub async fn json_rejections(client: &TestClient<App>, path: &str) {
         .await
         .assert_status(StatusCode::BAD_REQUEST);
     assert_stalled_body_times_out(client.post(path), "application/json").await;
-    let huge = format!("{{\"pad\":\"{}\"}}", "x".repeat(3 * 1024 * 1024));
+    let huge = format!("{{\"pad\":\"{}\"}}", "x".repeat(OVERSIZE));
     client
         .post(path)
         .body("application/json", huge)

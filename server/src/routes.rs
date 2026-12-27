@@ -32,6 +32,17 @@ use crate::{auth, bundles, ingredients, moderation, quota, revocations, search, 
 /// The prefix every operation is mounted under.
 pub const API_PREFIX: &str = "/api/v1";
 
+/// The most bytes a request body may hold, on every operation but
+/// `POST /bundles`: 64 KiB.
+///
+/// Reading a body comes before the handler, and so before its rate limits. A
+/// client with no account can therefore hold one body of this size open on
+/// each connection, and this times `CRISP_MAX_CONNECTIONS` has to fit in the
+/// server's memory. The largest body a client has reason to send, a report or
+/// a suggestion at its text limits with every character escaped, is under
+/// half of it.
+pub const MAX_BODY_BYTES: u64 = 64 * 1024;
+
 /// How long a browser may cache a CORS preflight answer.
 const PREFLIGHT_MAX_AGE: Duration = Duration::from_secs(3600);
 
@@ -69,8 +80,10 @@ fn info() -> Info {
 
 /// Builds the application router.
 ///
-/// Uploads are capped per operation: `POST /bundles` accepts up to
-/// `options.max_bundle_bytes`; every other body uses kynos's 2 MiB default.
+/// `POST /bundles` accepts a body of up to `options.max_bundle_bytes`, every
+/// other operation one of up to [`MAX_BODY_BYTES`]. The upload has a group of
+/// its own because a group's cap is checked before an operation's, so it could
+/// not raise the one the others share.
 ///
 /// A route's guard runs before anything reads the request's body. The upload
 /// cap buffers a body sent without a length, so without that a caller with no
@@ -98,51 +111,57 @@ pub fn router(
     let request_id = RequestId::new().trust_client(false).source(Random::new());
     let trace = Trace::new().level(Level::Info).correlating(&request_id);
 
-    let api = Group::new(API_PREFIX).guard_first().mount(routes![
-        version::health,
-        version::ready,
-        version::server_info,
-        version::platform_keys,
-        auth::register,
-        auth::challenge,
-        auth::login,
-        auth::oidc::oidc_start,
-        auth::oidc::oidc_callback,
-        auth::oidc::redeem::oidc_register,
-        auth::oidc::redeem::oidc_login,
-        auth::oidc::logout::backchannel_logout,
-        auth::devices::login::device_login,
-        auth::devices::devices,
-        auth::devices::review_device,
-        auth::devices::approve_device,
-        auth::devices::remove_device,
-        auth::sessions::logout,
-        auth::sessions::logout_all,
-        auth::sessions::sessions,
-        auth::account_profile,
-        quota::account_usage,
-        bundles::retrieval::get_latest,
-        bundles::retrieval::get_exact,
-        search::browse,
-        search::search,
-        bundles::publish.intercept(BodySize::new(options.max_bundle_bytes)),
-        auth::deletion::delete_account,
-        bundles::unpublish::unpublish_document,
-        bundles::unpublish::unpublish_revision,
-        moderation::reports::file_report,
-        moderation::reports::list_reports,
-        moderation::reports::resolve_report,
-        moderation::takedowns::take_down,
-        moderation::takedowns::lift_takedown,
-        moderation::accounts::list_accounts,
-        moderation::accounts::suspend,
-        moderation::accounts::unsuspend,
-        ingredients::suggestions::file_suggestion,
-        ingredients::triage::list_suggestions,
-        ingredients::triage::resolve_suggestion,
-        ingredients::triage::export_suggestions,
-        revocations::revocations,
-    ]);
+    let api = Group::new(API_PREFIX)
+        .guard_first()
+        .intercept(BodySize::new(MAX_BODY_BYTES))
+        .mount(routes![
+            version::health,
+            version::ready,
+            version::server_info,
+            version::platform_keys,
+            auth::register,
+            auth::challenge,
+            auth::login,
+            auth::oidc::oidc_start,
+            auth::oidc::oidc_callback,
+            auth::oidc::redeem::oidc_register,
+            auth::oidc::redeem::oidc_login,
+            auth::oidc::logout::backchannel_logout,
+            auth::devices::login::device_login,
+            auth::devices::devices,
+            auth::devices::review_device,
+            auth::devices::approve_device,
+            auth::devices::remove_device,
+            auth::sessions::logout,
+            auth::sessions::logout_all,
+            auth::sessions::sessions,
+            auth::account_profile,
+            quota::account_usage,
+            bundles::retrieval::get_latest,
+            bundles::retrieval::get_exact,
+            search::browse,
+            search::search,
+            auth::deletion::delete_account,
+            bundles::unpublish::unpublish_document,
+            bundles::unpublish::unpublish_revision,
+            moderation::reports::file_report,
+            moderation::reports::list_reports,
+            moderation::reports::resolve_report,
+            moderation::takedowns::take_down,
+            moderation::takedowns::lift_takedown,
+            moderation::accounts::list_accounts,
+            moderation::accounts::suspend,
+            moderation::accounts::unsuspend,
+            ingredients::suggestions::file_suggestion,
+            ingredients::triage::list_suggestions,
+            ingredients::triage::resolve_suggestion,
+            ingredients::triage::export_suggestions,
+            revocations::revocations,
+        ]);
+    let uploads = Group::new(API_PREFIX)
+        .guard_first()
+        .intercept(BodySize::new(options.max_bundle_bytes))
+        .mount(routes![bundles::publish]);
 
     Router::<App>::new()
         .catch_panics()
@@ -156,6 +175,7 @@ pub fn router(
         .intercept(security_headers())
         .observe(trace)
         .group(api)
+        .group(uploads)
 }
 
 /// The security headers every response carries: `Cache-Control: no-store`,

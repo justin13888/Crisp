@@ -177,6 +177,7 @@ server's clock.
 | Threat | Mitigation |
 | --- | --- |
 | Slowloris and idle connections | Request-head, body-idle, and response-idle timeouts and a connection cap in the server, total body time in the ingress. |
+| Unfinished requests exhaust memory without an account | Every body but an upload is capped at 64 KiB, so one held open on each of `CRISP_MAX_CONNECTIONS` connections fits the pod's memory ([sizing](deployment.md#memory)). |
 | Expensive queries | Browse, search, and the revocation list share `CRISP_LIMIT_QUERY`; page size and offset are clamped. |
 | Panics | Recovered into a 500 that carries none of the panic's payload. |
 | Database outage | Every database-backed route answers 503, never 500 or 401; `/ready` reports it, `/health` does not. |
