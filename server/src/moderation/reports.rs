@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::{Category, log_action};
 use crate::auth::{AdminSession, SessionToken};
 use crate::db::report;
-use crate::error::{BadRequest, Conflict, Internal, NotFound, TooManyRequests};
+use crate::error::{BadRequest, Conflict, Internal, NotFound};
 use crate::limits::{Operation, Throttle};
 use crate::operation_error;
 use crate::search::{DEFAULT_LIMIT, MAX_LIMIT, MAX_OFFSET};
