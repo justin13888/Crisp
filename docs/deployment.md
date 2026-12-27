@@ -284,7 +284,7 @@ Set five values together:
 - `CRISP_MAX_UPLOADS`, how many of those there can be;
 - `CRISP_MAX_DOWNLOADS`, how many bundles can be on their way out;
 - `CRISP_MAX_CONNECTIONS`, how many clients can leave an answer unread or a
-  request unfinished, 512 in `deploy/base`.
+  request unfinished on an open connection, 512 in `deploy/base`.
 
 An upload held open takes about its own size. Publishing it takes about nine
 times that for a moment, because the server decodes, endorses, and stores it:
@@ -292,8 +292,8 @@ about 150 MB for a bundle of 16 MiB. A download takes about three times its
 size, for the bundle, the database connection that loaded it, and the socket:
 about 50 MB. The end of an answer frees its slot once the kernel has it, but the
 pod's limit still counts it until the client takes it. The server keeps that
-buffer small, so a connection holds at most about 0.2 MB outside the slots. So
-the limit needs about
+buffer small, so a connection holds at most about 0.2 MB outside the slots. So,
+for open connections, the limit needs about
 `(9 × CRISP_MAX_UPLOADS + 3 × CRISP_MAX_DOWNLOADS) × CRISP_MAX_BUNDLE_BYTES + 0.2 MB × CRISP_MAX_CONNECTIONS`,
 and room for everything else. The four uploads that `deploy/base` allows peaked
 at 0.7 GB when published together, eight at 1.2 GB. With 90 clients asking for
@@ -302,6 +302,17 @@ at 0.2 GB, eight at 0.4 GB. A thousand connections that each left a bundle of
 60 kB unread, small enough to free its slot, held 0.16 GB. Together the bounds
 in `deploy/base` come to about 1 GB, so raise the limit before raising any of
 them.
+
+No variable bounds the answers left unread on closed connections. When the
+server closes a connection after its answer, as `Connection: close` asks, an
+answer small enough for the kernel's buffer frees both its slot and its place
+under `CRISP_MAX_CONNECTIONS` at once. The kernel still holds it, and the pod's
+limit still counts it, until the client takes it or has taken nothing for
+`CRISP_RESPONSE_IDLE_TIMEOUT_SECS`. So this memory grows with the rate of such
+requests, by up to about `0.2 MB × CRISP_RESPONSE_IDLE_TIMEOUT_SECS` for each
+one a second: 6 MB at the default of 30 seconds. Leave room for it above the sum
+of the bounds, or lower the timeout. The server's client is the ingress, so one
+that takes each answer promptly, by buffering it, leaves almost none.
 
 Every request body but an upload is capped at 64 KiB, which no variable
 changes. Most are read before the server knows who is asking, so a client

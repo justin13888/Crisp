@@ -127,7 +127,7 @@ startup. An empty file, like an empty variable, counts as unset.
 | `CRISP_HEADER_TIMEOUT_SECS` | | `30` | Time a client has to send a request head; also how long an idle keep-alive connection is kept |
 | `CRISP_BODY_IDLE_TIMEOUT_SECS` | | `30` | Time a request body may go without a byte arriving before the request is answered 408 |
 | `CRISP_RESPONSE_IDLE_TIMEOUT_SECS` | | `30` | Time a client may take nothing of its answer before its connection is closed; the kernel keeps it, on Linux only |
-| `CRISP_MAX_CONNECTIONS` | | `1024` | Open connections; more wait in the accept backlog. Each HTTP/1.1 connection carries one request at a time, and can hold about 0.2 MB of memory ([sizing](docs/deployment.md#memory)) |
+| `CRISP_MAX_CONNECTIONS` | | `1024` | Open connections; more wait in the accept backlog. Each HTTP/1.1 connection carries one request at a time, and can hold about 0.2 MB of memory; an answer left unread on a closed connection is not counted ([sizing](docs/deployment.md#memory)) |
 | `CRISP_ADMIN_USR_IDS` | | none | Comma-separated `usr…` ids of the accounts that may call the `/admin` moderation routes ([policy](docs/public-server-policy.md#41-administrators)) |
 | `CRISP_ABUSE_CONTACT` | | none | Where to report abuse or send a takedown notice (e-mail or web address), advertised by `GET /server-info`; a WARN is logged at startup when unset |
 | `CRISP_TERMS_URL` | | none | The operator's terms of service (`http(s)` URL), advertised by `GET /server-info` and shown at registration; a WARN is logged at startup when unset |
