@@ -201,8 +201,10 @@ format whose authoring happens on the client has no use for.
 
 - `POST /reports` (authenticated) files a report against a document, and
   optionally one revision, with a category (`copyright`, `illegal`, `spam`,
-  `harassment`, `other`) and up to 2000 characters of detail. An account may
-  hold at most 20 open reports, and #42 rate-limits the route.
+  `harassment`, `other`) and up to 2000 characters of detail. Intake is
+  bounded twice: `CRISP_LIMIT_REPORT` (default 20 per hour per account; a
+  refused report still spends it), and at most 20 open reports per account
+  (**409** past that).
 - Rights holders and authorities without an account use the operator's
   contact address. `GET /server-info` gains optional `abuse_contact` and
   `terms_url` fields, set by `CRISP_ABUSE_CONTACT` and `CRISP_TERMS_URL`; the

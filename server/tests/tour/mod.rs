@@ -119,6 +119,7 @@ pub fn throttled_config(requests: u32) -> Config {
         device_approve: budget,
         publish: budget,
         suggest: budget,
+        report: budget,
         query: budget,
     };
     config
@@ -171,6 +172,13 @@ pub async fn throttled_responses(coverage: &Coverage) {
     let first = suggest().bearer(&token).json(&suggestion).send().await;
     first.assert_status(StatusCode::BAD_REQUEST);
     assert_throttled(&suggest().bearer(&token).json(&suggestion).send().await);
+
+    // So does a report of a document nobody published.
+    let report = json!({ "doc_id": "rcp1none", "category": "spam" });
+    let file = || h.client.post("/api/v1/reports");
+    let first = file().bearer(&token).json(&report).send().await;
+    first.assert_status(StatusCode::NOT_FOUND);
+    assert_throttled(&file().bearer(&token).json(&report).send().await);
 
     // Browse, search, and the revocation list share one budget.
     h.client

@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use super::{Category, log_action};
 use crate::auth::{AdminSession, SessionToken};
 use crate::db::report;
-use crate::error::{BadRequest, Conflict, Internal, NotFound};
+use crate::error::{BadRequest, Conflict, Internal, NotFound, TooManyRequests};
+use crate::limits::{Operation, Throttle};
 use crate::operation_error;
 use crate::search::{DEFAULT_LIMIT, MAX_LIMIT, MAX_OFFSET};
 use crate::state::Store;
@@ -168,7 +169,7 @@ pub struct ResolveRequest {
 
 operation_error! {
     /// What `POST /reports` can fail with.
-    pub enum FileReportError { BadRequest, NotFound, Conflict }
+    pub enum FileReportError { BadRequest, NotFound, Conflict, TooManyRequests } throttled
 }
 
 operation_error! {
@@ -195,18 +196,22 @@ fn checked_detail(detail: Option<String>) -> Result<String, BadRequest> {
 
 /// Files a report against a published document, or one revision of it.
 ///
-/// Refused 404 when nothing is published under that document (and
-/// revision), and 409 while the caller already holds 20 open reports.
+/// Spends the caller's report budget (`CRISP_LIMIT_REPORT`) first, so a
+/// refused report still counts. Refused 404 when nothing is published under
+/// that document (and revision), 409 while the caller already holds 20 open
+/// reports, and 429 over budget.
 #[kynos::post("/reports")]
 #[tracing::instrument(level = "info", skip_all, fields(usr_id, doc_id = %request.doc_id))]
 pub async fn file_report(
     auth: Auth<SessionToken>,
     Inject(storage): Inject<Store>,
+    Inject(throttle): Inject<Throttle>,
     Json(request): Json<ReportRequest>,
 ) -> Result<Json<ReportView>, FileReportError> {
     let caller = auth.into_inner();
     let reporter = caller.account.usr_id;
     tracing::Span::current().record("usr_id", reporter.as_str());
+    throttle.check(Operation::Report, &reporter).await?;
     let detail = checked_detail(request.detail)?;
     let published = storage
         .bundle_published(&request.doc_id, request.revision.as_deref())

@@ -381,6 +381,7 @@ mod tests {
             ("CRISP_LIMIT_SUGGEST", "13/14"),
             ("CRISP_LIMIT_DEVICE_CODE", "15/16"),
             ("CRISP_LIMIT_DEVICE_APPROVE", "17/18"),
+            ("CRISP_LIMIT_REPORT", "19/20"),
         ]);
         let limits = load(&vars).unwrap().http.limits;
         let pairs: Vec<(u32, u64)> = [
@@ -393,6 +394,7 @@ mod tests {
             limits.suggest,
             limits.device_code,
             limits.device_approve,
+            limits.report,
         ]
         .iter()
         .map(|budget| (budget.requests.get(), budget.period.as_secs()))
@@ -408,7 +410,8 @@ mod tests {
                 (11, 12),
                 (13, 14),
                 (15, 16),
-                (17, 18)
+                (17, 18),
+                (19, 20)
             ]
         );
     }
