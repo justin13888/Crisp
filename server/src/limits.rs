@@ -34,6 +34,9 @@
 //! A limiter that cannot answer (the database is down or too slow) fails
 //! closed: the request is refused `503` [`ServiceUnavailable`] and the
 //! failure is logged at ERROR, so an outage never lifts the budgets.
+//!
+//! A budget bounds how often an account uploads, not how many uploads it
+//! holds open; [`UploadSlots`] bounds those, per account and in total.
 
 use std::borrow::Cow;
 use std::num::NonZeroU32;
@@ -49,9 +52,11 @@ use crate::error::{ServiceUnavailable, TooManyRequests};
 
 mod memory;
 mod postgres;
+mod uploads;
 
 pub use memory::{Clock, ManualClock, MemoryLimiter, SystemClock};
 pub use postgres::PgLimiter;
+pub use uploads::{UploadLimits, UploadRefusal, UploadSlot, UploadSlots};
 
 /// A key longer than this (a username nobody registered can be any length)
 /// is counted under its SHA-256 digest, bounding each tracked key's size.

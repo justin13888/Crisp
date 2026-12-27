@@ -1,6 +1,7 @@
 //! The HTTP layer over a real socket: the listener's timeouts and connection
-//! cap, the trusted-proxy model the per-address rate limits key by, and the
-//! security headers every response carries.
+//! cap, the bound on uploads held open, the trusted-proxy model the
+//! per-address rate limits key by, and the security headers every response
+//! carries.
 //!
 //! Each test serves the real router over mock storage through the configured
 //! server: on an ephemeral loopback port, speaking raw HTTP/1.1 so a slow
@@ -14,9 +15,10 @@ use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use common::{MockStorage, platform, test_config};
+use common::{Harness, MockStorage, platform, test_config};
+use crisp_core::sign::SecretKeySet;
 use crisp_server::config::{Config, ConnectionLimits, ProxyTrust};
-use crisp_server::limits::Budget;
+use crisp_server::limits::{Budget, UploadLimits};
 use crisp_server::state::App;
 use crisp_server::storage::Storage;
 use kynos::http::StatusCode;
@@ -33,7 +35,12 @@ const BOUND: Duration = Duration::from_secs(10);
 /// returning its address and the handle that keeps it serving: dropping the
 /// handle shuts the server down.
 async fn serve(config: Config) -> (SocketAddr, Running<App>) {
-    let running = server(config)
+    serve_over(config, Arc::new(MockStorage::default())).await
+}
+
+/// [`serve`] over `storage`.
+async fn serve_over(config: Config, storage: Arc<MockStorage>) -> (SocketAddr, Running<App>) {
+    let running = server_over(config, storage)
         .bind("127.0.0.1:0")
         .prepare()
         .await
@@ -45,7 +52,12 @@ async fn serve(config: Config) -> (SocketAddr, Running<App>) {
 
 /// The real router over mock storage, in the server `config` configures.
 fn server(config: Config) -> Server<App> {
-    let storage: Arc<dyn Storage> = Arc::new(MockStorage::default());
+    server_over(config, Arc::new(MockStorage::default()))
+}
+
+/// [`server`] over `storage`.
+fn server_over(config: Config, storage: Arc<MockStorage>) -> Server<App> {
+    let storage: Arc<dyn Storage> = storage;
     let limits = config.http.connections;
     let service = crisp_server::router(&config.http)
         .build(App::new(storage, Arc::new(platform()), Arc::new(config)))
@@ -168,6 +180,114 @@ async fn connections_past_the_cap_wait_until_one_closes() {
     // ...and is once the first closes.
     drop(first);
     assert_eq!(status(&read_to_close(&mut second).await), 200);
+}
+
+/// A server under `config` that `alice`, `bob`, and `carol` have accounts on,
+/// and the session token of each.
+async fn serve_accounts(config: Config) -> (SocketAddr, Running<App>, [String; 3]) {
+    let storage = Arc::new(MockStorage::default());
+    let accounts = Harness::build(test_config(), Arc::clone(&storage));
+    let mut tokens = Vec::new();
+    for (seed, name) in [(80, "alice"), (81, "bob"), (82, "carol")] {
+        let author = SecretKeySet::from_seed(&[seed; 32]);
+        tokens.push(accounts.register_and_login(&author, name).await);
+    }
+    let (address, running) = serve_over(config, storage).await;
+    (address, running, tokens.try_into().expect("three tokens"))
+}
+
+/// A configuration with room for `server` uploads, `per_account` of them for
+/// one account.
+fn upload_slots(server: usize, per_account: usize) -> Config {
+    let count = |n| NonZeroUsize::new(n).expect("a positive bound");
+    let mut config = test_config();
+    config.http.uploads = UploadLimits {
+        server: count(server),
+        per_account: count(per_account),
+    };
+    config
+}
+
+/// How an upload's length is told.
+const SIZED: &str = "Content-Length: 4";
+const CHUNKED: &str = "Transfer-Encoding: chunked";
+
+/// Sends the head of an upload that waits to be asked for its body, and
+/// returns the connection with what the server says to it. The server asks
+/// (`100 Continue`) only once it starts to read the body, so a final status
+/// here was decided without one.
+async fn start_upload(address: SocketAddr, token: &str, framing: &str) -> (TcpStream, String) {
+    let mut stream = TcpStream::connect(address).await.expect("connects");
+    let head = format!(
+        "POST /api/v1/bundles HTTP/1.1\r\nHost: crisp.test\r\nAuthorization: Bearer {token}\r\n\
+         Content-Type: application/octet-stream\r\n{framing}\r\nExpect: 100-continue\r\n\
+         Connection: close\r\n\r\n"
+    );
+    stream.write_all(head.as_bytes()).await.expect("sends");
+    let mut buffer = [0u8; 4096];
+    let read = timeout(BOUND, stream.read(&mut buffer))
+        .await
+        .expect("the server answers the head alone")
+        .expect("reads");
+    let answer = String::from_utf8_lossy(&buffer[..read]).into_owned();
+    (stream, answer)
+}
+
+/// Asserts `answer` refuses with `code` and says when to retry.
+fn assert_refused(answer: &str, code: u16) {
+    assert_eq!(status(answer), code, "{answer}");
+    let lower = answer.to_ascii_lowercase();
+    assert!(lower.contains("retry-after: "), "{answer}");
+}
+
+#[tokio::test]
+async fn uploads_held_open_are_bounded_per_account_and_in_total() {
+    let (address, _server, [alice, bob, carol]) = serve_accounts(upload_slots(2, 1)).await;
+
+    let (mut held, answer) = start_upload(address, &alice, SIZED).await;
+    assert_eq!(status(&answer), 100);
+    // Alice has her share; Bob still has his.
+    assert_refused(&start_upload(address, &alice, SIZED).await.1, 429);
+    let (_bobs, answer) = start_upload(address, &bob, CHUNKED).await;
+    assert_eq!(status(&answer), 100);
+    // The server has all it holds, whoever asks.
+    assert_refused(&start_upload(address, &carol, CHUNKED).await.1, 503);
+
+    // An upload that ends, here as no bundle, frees its slot.
+    held.write_all(b"nope").await.expect("sends");
+    assert_eq!(status(&read_to_close(&mut held).await), 422);
+    assert_eq!(status(&start_upload(address, &carol, SIZED).await.1), 100);
+}
+
+#[tokio::test]
+async fn an_upload_whose_client_leaves_frees_its_slot() {
+    let (address, _server, [alice, ..]) = serve_accounts(upload_slots(1, 1)).await;
+    let (held, answer) = start_upload(address, &alice, SIZED).await;
+    assert_eq!(status(&answer), 100);
+    drop(held);
+    // The server learns of it a moment later.
+    let retried = async {
+        while status(&start_upload(address, &alice, SIZED).await.1) != 100 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(BOUND, retried).await.expect("the slot is freed");
+}
+
+#[tokio::test]
+async fn an_upload_is_refused_without_reading_its_body() {
+    let mut config = test_config();
+    config.http.limits.publish = Budget::new(NonZeroU32::MIN, Duration::from_secs(3600));
+    let (address, _server, tokens) = serve_accounts(config).await;
+    for (token, framing) in tokens.iter().zip([SIZED, CHUNKED]) {
+        let (_, answer) = start_upload(address, "not-a-token", framing).await;
+        assert_eq!(status(&answer), 401, "{framing}");
+        let (_held, answer) = start_upload(address, token, framing).await;
+        assert_eq!(status(&answer), 100, "{framing}");
+        // The first is still in flight and has already spent the budget.
+        let (_, answer) = start_upload(address, token, framing).await;
+        assert_refused(&answer, 429);
+    }
 }
 
 /// A configuration allowing one browse or search per client per hour.

@@ -71,6 +71,10 @@ fn info() -> Info {
 /// Uploads are capped per operation: `POST /bundles` accepts up to
 /// `options.max_bundle_bytes`; every other body uses kynos's 2 MiB default.
 ///
+/// A route's guard runs before anything reads the request's body. The upload
+/// cap buffers a body sent without a length, so without that a caller with no
+/// session, or one over its upload limits, could make the server hold it.
+///
 /// A handler that panics is answered with an RFC 9457 500 that carries none
 /// of the panic's payload, rather than dropping the connection and the
 /// ingress's pooled keep-alive with it. Recovery needs `panic = "unwind"`,
@@ -93,7 +97,7 @@ pub fn router(
     let request_id = RequestId::new().trust_client(false).source(Random::new());
     let trace = Trace::new().level(Level::Info).correlating(&request_id);
 
-    let api = Group::new(API_PREFIX).mount(routes![
+    let api = Group::new(API_PREFIX).guard_first().mount(routes![
         version::health,
         version::ready,
         version::server_info,
