@@ -2,6 +2,7 @@
 //! `/admin` route — and those moderation adds to retrieval, publishing,
 //! registration, and login; plus the helpers that send them.
 
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use crisp_core::sign::SecretKeySet;
@@ -138,7 +139,10 @@ fn assert_internal(response: &TestResponse) {
 /// of retrieval, publishing, registration, and login.
 pub async fn moderation_responses(coverage: &Coverage) {
     let storage = Arc::new(MockStorage::default());
-    let h = Harness::covered(admin_config(), Arc::clone(&storage), coverage);
+    let mut config = admin_config();
+    // Room to reach the cap on open reports within the hourly budget.
+    config.http.limits.report.requests = NonZeroU32::new(100).expect("a positive budget");
+    let h = Harness::covered(config, Arc::clone(&storage), coverage);
     let publisher = SecretKeySet::from_seed(&[121u8; 32]);
     let admin = h.register_and_login(&admin_key(), "tour-admin").await;
     let user = h.register_and_login(&publisher, "tour-publisher").await;
