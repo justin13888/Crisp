@@ -1,8 +1,8 @@
 # vibe-check configuration. Every key is documented by `vibe-check schema`.
 #
-# Side-by-side trial: each choice mirrors what .github/workflows/ci.yml
-# already checks, and nothing more. ci.yml's image builds, smoke test and
-# mutation testing have no counterpart here.
+# .github/workflows/vibe-check.yml runs every check here, in groups; a check
+# added here has to be named in one of them. Image builds, the smoke test and
+# mutation testing have no counterpart here and stay in ci.yml.
 version = 1
 
 [rust]
@@ -17,10 +17,10 @@ msrv = false
 semver = false
 powerset = false
 unused-deps = false
-coverage = 0 # the Coverage job reports without a threshold
+coverage = 0 # reports without a threshold
 
 # Baselined by default, which would let an advisory that master already has
-# pass; the Dependency advisories job fails on it.
+# pass.
 [baseline]
 "rust.advisories" = false
 
@@ -54,7 +54,7 @@ command = ["just", "ingredients-check"]
 name = "wasm"
 command = ["just", "wasm"]
 
-# --- The File size job ---
+# --- File size ---
 
 [[repo.command]]
 name = "file-size-test"
@@ -64,38 +64,36 @@ command = ["just", "file-size-test"]
 name = "file-size"
 command = ["just", "file-size"]
 
-# --- The Base images are pinned job ---
+# --- Base images are pinned ---
 
 [[repo.command]]
 name = "dockerfiles"
 command = ["just", "dockerfiles-check"]
 
-# --- The Kubernetes manifests job ---
+# --- Kubernetes manifests ---
 
 [[repo.command]]
 name = "manifests"
 command = ["just", "manifests-check"]
 
-# --- The Image jobs: only the build-context check ---
+# --- Images: only the build context (ci.yml builds them) ---
 
 [[repo.command]]
 name = "image-context"
 command = ["just", "image-context-check"]
 
-# --- The Server database tests (PostgreSQL 18) job ---
+# --- Server database tests (PostgreSQL 18) ---
 #
-# rust.test runs these on PostgreSQL 17. A check has no environment of its own
-# in this file, so `env` points this one at the workflow's second database.
-# cargo expands the `*` itself.
+# rust.test runs these on PostgreSQL 17. The workflow gives this check a job
+# of its own, whose database is PostgreSQL 18. cargo expands the `*` itself.
 [[repo.command]]
 name = "postgres-18"
 command = [
-  "env", "CRISP_TEST_DATABASE_URL=postgresql://crisp:crisp@localhost:5433/crisp",
   "cargo", "test", "-p", "crisp-server", "--test", "postgres*", "--test", "boot",
 ]
 group = "cargo"
 
-# --- The Client engine job ---
+# --- Client engine ---
 
 [[repo.command]]
 name = "wasm-clippy"
@@ -110,7 +108,7 @@ name = "wasm-test"
 command = ["just", "wasm-test"]
 group = "cargo"
 
-# --- The Client job: what js.* leaves out ---
+# --- Client: what js.* leaves out ---
 #
 # A repo.command cannot wait for js.install, so node_modules must already be
 # there when vibe-check starts.
