@@ -162,6 +162,9 @@ target
 
 # === Code coverage ===
 lcov.info
+# Raw profiles: instrumented binaries write them to the working directory when
+# run without LLVM_PROFILE_FILE, as the MCP tests run crisp-mcp.
+*.profraw
 
 # === macOS ===
 # General

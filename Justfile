@@ -74,7 +74,7 @@ mutants base="origin/master" *args="":
 wasm:
     cargo build -p crisp-wasm --target wasm32-unknown-unknown --profile wasm-release
     wasm-bindgen --target web --out-dir client/public/crisp-wasm --out-name crisp \
-        target/wasm32-unknown-unknown/wasm-release/crisp_wasm.wasm
+        "{{env("CARGO_TARGET_DIR", "target")}}/wasm32-unknown-unknown/wasm-release/crisp_wasm.wasm"
     # The committed copy drops wasm-bindgen's internal closure exports from
     # `InitOutput`: their names embed crate hashes that change with the rustc
     # version, and nothing in the client uses them. The built copy in
