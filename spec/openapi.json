@@ -13385,7 +13385,7 @@
     },
     "/api/v1/reports": {
       "post": {
-        "description": "Refused 404 when nothing is published under that document (and\nrevision), and 409 while the caller already holds 20 open reports.",
+        "description": "Spends the caller's report budget (`CRISP_LIMIT_REPORT`) first, so a\nrefused report still counts. Refused 404 when nothing is published under\nthat document (and revision), 409 while the caller already holds 20 open\nreports, and 429 over budget.",
         "operationId": "file_report",
         "requestBody": {
           "content": {
@@ -13725,6 +13725,46 @@
               }
             },
             "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "const": "rate_limited",
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "urn:crisp:problem:too-many-requests",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Too many requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until the request would be allowed (at least 1).",
+                "required": true,
+                "schema": {
+                  "format": "uint64",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "500": {
             "content": {
