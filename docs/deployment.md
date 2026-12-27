@@ -251,7 +251,11 @@ briefly enforces both.
 An upload stays in memory from its first byte until its answer has been sent,
 so how many are in flight at once decides how much memory the server needs. A
 client can hold one open for as long as it keeps sending a byte within
-`CRISP_BODY_IDLE_TIMEOUT_SECS`.
+`CRISP_BODY_IDLE_TIMEOUT_SECS`, and then for as long as it leaves the answer
+unread: the server has no write timeout. The ingress bounds both, so it must
+buffer or time the response as well as the request body. Traefik's buffering
+middleware and a Gateway route's `timeouts.request`, which the components in
+`deploy/` set, cover the response.
 
 | Variable | Default | Past it, before the body is read |
 | --- | --- | --- |
@@ -608,7 +612,10 @@ both ingress components out, and add to your overlay:
 - a NetworkPolicy that admits the gateway's pods to the `http` port of both
   apps, because the base admits nobody. Copy
   [the one here](../deploy/components/gateway-api/network-policy.yaml) and
-  change the namespace.
+  change the namespace;
+- a limit on the total time to read a request body, and buffering or a time
+  limit for the response, so no client holds an upload's
+  [memory](#memory) indefinitely.
 
 The gateway must offer TLS 1.3, which [`crisp-mcp`](mcp.md#configure) requires,
 write the client's address into `X-Forwarded-For` itself, and accept request

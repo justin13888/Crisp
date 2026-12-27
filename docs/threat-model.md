@@ -157,9 +157,14 @@ hardware key.
 | Sybil accounts | `CRISP_LIMIT_REGISTER` per client address; suspension refuses the key at registration. |
 
 Residual: enough accounts can hold every upload slot between them, and others
-are then refused `503` until one frees. That costs publishing, not the server;
-the ingress's total body time bounds how long a slot can be held, and
-suspending an account ends its sessions.
+are then refused `503` until one frees. That costs publishing, not the server,
+and suspending an account ends its sessions. How long a slot can be held is
+the ingress's to bound, in both directions: it must limit the total time to
+read the upload, and buffer or time the response, because the server has no
+write timeout and the slot stays taken until the answer is sent. Traefik's
+buffering and a Gateway route's `timeouts.request` cover the response. Behind
+an ingress that limits only the request body, a client that stops reading its
+endorsed bundle holds its slot indefinitely.
 
 Residual: revocation reaches only readers that contact the server; copies
 held offline keep verifying (spec §8.8, §11.3). The endorsement's time is the
