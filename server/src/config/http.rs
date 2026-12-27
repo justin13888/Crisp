@@ -316,7 +316,9 @@ mod tests {
     #[test]
     fn upload_limits_are_read_from_the_environment() {
         let read_limits = |vars: &[(&str, &str)]| read(vars, |set| upload_limits(&set));
-        assert_eq!(read_limits(&[]).unwrap(), UploadLimits::default());
+        let defaults = read_limits(&[]).unwrap();
+        assert_eq!(defaults, UploadLimits::default());
+        assert_eq!((defaults.server.get(), defaults.per_account.get()), (4, 2));
         let limits = read_limits(&[
             ("CRISP_MAX_UPLOADS", "7"),
             ("CRISP_MAX_UPLOADS_PER_ACCOUNT", "3"),

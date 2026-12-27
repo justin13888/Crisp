@@ -271,7 +271,7 @@ An upload held open takes about its own size. Publishing it takes about nine
 times that for a moment, because the server decodes, endorses, and stores it:
 about 150 MB for a bundle of 16 MiB. So the limit needs about
 `9 × CRISP_MAX_BUNDLE_BYTES × CRISP_MAX_UPLOADS`, and room for everything else:
-the four that `deploy/base` allows peaked at 0.6 GB when published together,
+the four that `deploy/base` allows peaked at 0.7 GB when published together,
 eight at 1.2 GB. `CRISP_MAX_CONNECTIONS` does not bound uploads, so leave it to
 the number of clients.
 
