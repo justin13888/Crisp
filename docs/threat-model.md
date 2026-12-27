@@ -151,6 +151,7 @@ hardware key.
 | Publishing as someone else, or taking over a document id | The full A–E verification runs on every upload; E1 requires the document owner's signature, and the caller must be one of the bundle's authors. |
 | A crafted bundle exhausts memory or CPU | `CRISP_MAX_BUNDLE_BYTES` caps the body; the spec §12 limits bound the parser; verification runs on a bounded CPU pool (`CRISP_VERIFY_CONCURRENCY`). |
 | Uploads held open exhaust memory | The session, the publish budget, and the uploads in flight, per account and in total (`CRISP_MAX_UPLOADS_PER_ACCOUNT`, `CRISP_MAX_UPLOADS`), are checked before any of the body is read ([sizing](deployment.md#memory)). |
+| Downloads left unread exhaust memory | The downloads in flight, per client address and in total (`CRISP_MAX_DOWNLOADS_PER_CLIENT`, `CRISP_MAX_DOWNLOADS`), are bounded before a bundle is loaded, and a client that takes nothing of its answer for `CRISP_RESPONSE_IDLE_TIMEOUT_SECS` is disconnected ([sizing](deployment.md#memory)). |
 | Double endorsement | An upload already carrying any endorsement is refused. |
 | Filling the disk | Per-account byte and bundle quotas and an optional server-wide cap ([policy §2](public-server-policy.md#2-quotas)); `CRISP_LIMIT_PUBLISH` per account. |
 | Abusive or unlawful content stays endorsed | Takedown removes the bundles and **revokes their endorsements**; connected clients then fail them with `E.SIG.REVOKED` (spec §8.8). A revoked bundle is never endorsed again, even after the takedown is lifted. |
@@ -158,13 +159,14 @@ hardware key.
 
 Residual: enough accounts can hold every upload slot between them, and others
 are then refused `503` until one frees. That costs publishing, not the server,
-and suspending an account ends its sessions. How long a slot can be held is
-the ingress's to bound, in both directions: it must limit the total time to
-read the upload, and buffer or time the response, because the server has no
-write timeout and the slot stays taken until the answer is sent. Traefik's
-buffering and a Gateway route's `timeouts.request` cover the response. Behind
-an ingress that limits only the request body, a client that stops reading its
-endorsed bundle holds its slot indefinitely.
+and suspending an account ends its sessions. Enough client addresses can hold
+every download slot in the same way, with no account where reading is public;
+that costs downloading. How long a slot can be held is the ingress's to bound,
+in both directions: it must limit the total time to read the upload, and buffer
+or time the response. The server ends only a transfer that has stopped, so
+behind an ingress that does neither, a client that keeps trickling holds its
+slot for as long as it does. Traefik's buffering and a Gateway route's
+`timeouts.request` cover the response.
 
 Residual: revocation reaches only readers that contact the server; copies
 held offline keep verifying (spec §8.8, §11.3). The endorsement's time is the
@@ -174,7 +176,7 @@ server's clock.
 
 | Threat | Mitigation |
 | --- | --- |
-| Slowloris and idle connections | Request-head and body-idle timeouts and a connection cap in the server, total body time in the ingress. |
+| Slowloris and idle connections | Request-head, body-idle, and response-idle timeouts and a connection cap in the server, total body time in the ingress. |
 | Expensive queries | Browse, search, and the revocation list share `CRISP_LIMIT_QUERY`; page size and offset are clamped. |
 | Panics | Recovered into a 500 that carries none of the panic's payload. |
 | Database outage | Every database-backed route answers 503, never 500 or 401; `/ready` reports it, `/health` does not. |

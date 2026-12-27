@@ -97,6 +97,8 @@ startup. An empty file, like an empty variable, counts as unset.
 | `CRISP_MAX_STORED_BYTES` | | no cap | Endorsed bytes the whole server may store; past it a publish answers 507 `storage_full` |
 | `CRISP_MAX_UPLOADS` | | `4` | Uploads in flight at once in one server process, held open or being published; past it one is refused 503 with `Retry-After` before its body is read. Allow about 150 MB of memory for each ([memory](docs/deployment.md#memory)) |
 | `CRISP_MAX_UPLOADS_PER_ACCOUNT` | | `2` | The same for one account; past it 429 with `Retry-After` |
+| `CRISP_MAX_DOWNLOADS` | | `4` | Bundles being sent at once by one server process; past it one waits up to 5 seconds, then is refused 503 with `Retry-After`. Allow about 50 MB of memory for each ([memory](docs/deployment.md#memory)) |
+| `CRISP_MAX_DOWNLOADS_PER_CLIENT` | | `2` | The same for one client IP; past it 429 with `Retry-After` |
 | `CRISP_VERIFY_CONCURRENCY` | | CPU count | Signature verifications and endorsements run at once; more wait their turn |
 | `CRISP_SESSION_TTL_SECS` | | 30 days | Session lifetime |
 | `CRISP_CHALLENGE_TTL_SECS` | | 5 minutes | Login challenge lifetime |
@@ -123,6 +125,7 @@ startup. An empty file, like an empty variable, counts as unset.
 | `CRISP_PROXY_HEADER` | | `x-forwarded-for` | The header those proxies write: `x-forwarded-for` or `forwarded` (RFC 7239) |
 | `CRISP_HEADER_TIMEOUT_SECS` | | `30` | Time a client has to send a request head; also how long an idle keep-alive connection is kept |
 | `CRISP_BODY_IDLE_TIMEOUT_SECS` | | `30` | Time a request body may go without a byte arriving before the request is answered 408 |
+| `CRISP_RESPONSE_IDLE_TIMEOUT_SECS` | | `30` | Time a client may take nothing of its answer before its connection is closed; the kernel keeps it, on Linux only |
 | `CRISP_MAX_CONNECTIONS` | | `1024` | Open connections; more wait in the accept backlog. Each HTTP/1.1 connection carries one request at a time |
 | `CRISP_ADMIN_USR_IDS` | | none | Comma-separated `usr…` ids of the accounts that may call the `/admin` moderation routes ([policy](docs/public-server-policy.md#41-administrators)) |
 | `CRISP_ABUSE_CONTACT` | | none | Where to report abuse or send a takedown notice (e-mail or web address), advertised by `GET /server-info`; a WARN is logged at startup when unset |

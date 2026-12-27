@@ -30,9 +30,10 @@ const RETRY_AFTER: Duration = Duration::from_secs(5);
 
 /// How many downloads may be in flight at once.
 ///
-/// The defaults, 8 and 4, are sized for memory: they fit the 1 GiB
-/// `deploy/base` gives the server beside the uploads it allows
-/// (docs/deployment.md, "Memory").
+/// The defaults, 4 and 2, are sized for memory: a stalled download of the
+/// largest bundle takes near 50 MB, so 4 at once fit the 1 GiB `deploy/base`
+/// gives the server beside the uploads it allows (docs/deployment.md,
+/// "Memory").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DownloadLimits {
     /// Across every client (`CRISP_MAX_DOWNLOADS`).
@@ -55,8 +56,8 @@ const fn count(bound: usize) -> NonZeroUsize {
 impl Default for DownloadLimits {
     fn default() -> Self {
         Self {
-            server: count(8),
-            per_client: count(4),
+            server: count(4),
+            per_client: count(2),
             wait: Duration::from_secs(5),
         }
     }

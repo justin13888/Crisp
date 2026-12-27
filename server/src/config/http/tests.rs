@@ -74,7 +74,7 @@ fn download_limits_are_read_from_the_environment() {
     let read_limits = |vars: &[(&str, &str)]| read(vars, |set| download_limits(&set));
     let defaults = read_limits(&[]).unwrap();
     assert_eq!(defaults, DownloadLimits::default());
-    assert_eq!((defaults.server.get(), defaults.per_client.get()), (8, 4));
+    assert_eq!((defaults.server.get(), defaults.per_client.get()), (4, 2));
     assert_eq!(defaults.wait, Duration::from_secs(5));
     let limits = read_limits(&[
         ("CRISP_MAX_DOWNLOADS", "7"),
