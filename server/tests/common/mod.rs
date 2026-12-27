@@ -11,7 +11,6 @@
 #![allow(dead_code)] // Each test binary uses a different subset.
 
 use std::collections::BTreeMap;
-use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use crisp_core::author::seal;
@@ -27,8 +26,8 @@ use crisp_core::model::recipe::{
 };
 use crisp_core::model::text::{LocalizedProse, LocalizedText, Paragraph, Prose, Run};
 use crisp_core::sign::SecretKeySet;
-use crisp_server::config::{Config, DatabaseOptions, HttpOptions, ModerationOptions};
-use crisp_server::limits::{Limiter, UploadLimits};
+use crisp_server::config::{Config, DatabaseOptions, ModerationOptions};
+use crisp_server::limits::Limiter;
 use crisp_server::platform::PlatformKey;
 use crisp_server::quota::Quota;
 use crisp_server::state::App;
@@ -43,10 +42,12 @@ pub const PLATFORM_SEED: [u8; 32] = [42u8; 32];
 
 mod accounts;
 mod devices;
+pub mod listener;
 mod mock;
 mod moderation;
 pub mod oidc;
 mod rows;
+mod slots;
 mod suggestions;
 
 #[allow(unused_imports)] // Each test binary uses a different subset.
@@ -61,8 +62,7 @@ pub fn now() -> i64 {
     crisp_server::util::now_epoch()
 }
 
-/// A test configuration. Its upload slots never run out: the in-process client
-/// keeps every answer it has seen, and an endorsed bundle keeps its slot.
+/// A test configuration, whose upload and download slots never run out.
 pub fn test_config() -> Config {
     Config {
         database_url: String::new(),
@@ -73,13 +73,7 @@ pub fn test_config() -> Config {
         session_ttl_secs: 3600,
         challenge_ttl_secs: 300,
         purge_interval_secs: 600,
-        http: HttpOptions {
-            uploads: UploadLimits {
-                server: NonZeroUsize::MAX,
-                per_account: NonZeroUsize::MAX,
-            },
-            ..HttpOptions::default()
-        },
+        http: slots::unbounded(),
         quota: Quota::default(),
         moderation: ModerationOptions::default(),
         observability: Default::default(),

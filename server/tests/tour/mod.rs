@@ -16,14 +16,15 @@ pub mod suggestions;
 #[path = "../oidc/support.rs"]
 pub mod support;
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
 use std::time::Duration;
 
 use crisp_core::sign::SecretKeySet;
 use crisp_server::config::Config;
+use crisp_server::db::bundle;
 use crisp_server::error::code;
-use crisp_server::limits::{Budget, RateLimits};
+use crisp_server::limits::{Budget, DownloadLimits, RateLimits};
 use crisp_server::state::App;
 use kynos::http::StatusCode;
 use kynos::test::{Coverage, TestClient, TestRequest, TestResponse};
@@ -176,4 +177,54 @@ pub async fn throttled_responses(coverage: &Coverage) {
     assert_throttled(&h.client.get("/api/v1/search").send().await);
     assert_throttled(&h.client.get("/api/v1/recipes").send().await);
     assert_throttled(&h.client.get("/api/v1/revocations").send().await);
+
+    downloads_past_the_bound(coverage).await;
+}
+
+/// The path of the document [`one_download`] serves, and of its revision.
+pub const DOWNLOADS: [&str; 2] = [
+    "/api/v1/bundles/doc1held",
+    "/api/v1/bundles/doc1held/rev1held",
+];
+
+/// A configuration in which one download at a time may be in flight for a
+/// client, and `server` in total, and none waits long for its turn.
+pub fn one_download(server: usize) -> Config {
+    let mut config = test_config();
+    config.http.downloads = DownloadLimits {
+        server: NonZeroUsize::new(server).expect("a positive bound"),
+        per_client: NonZeroUsize::MIN,
+        wait: Duration::from_millis(50),
+    };
+    config
+}
+
+/// Stores a bundle of `bytes` octets, no real one, at [`DOWNLOADS`].
+pub fn store_download(storage: &MockStorage, bytes: usize) {
+    storage.inner.lock().unwrap().bundles.push(bundle::Model {
+        content_hash: "00".to_owned(),
+        doc_id: "doc1held".to_owned(),
+        revision: "rev1held".to_owned(),
+        kind: "recipe".to_owned(),
+        format_version: 1,
+        raw: vec![0x5a; bytes],
+        size_bytes: i64::try_from(bytes).expect("a size"),
+        published_by: "usr1held".to_owned(),
+        published_at: 1_000,
+        endorsed_at: 1_000,
+    });
+}
+
+/// Leaves a download unread, and asserts the client's next one is refused
+/// with 429.
+async fn downloads_past_the_bound(coverage: &Coverage) {
+    let storage = Arc::new(MockStorage::default());
+    store_download(&storage, 1);
+    let h = Harness::covered(one_download(2), storage, coverage);
+    for path in DOWNLOADS {
+        let held = h.client.get(path).send_streaming().await;
+        assert_eq!(held.status(), StatusCode::OK);
+        assert_throttled(&h.client.get(path).send().await);
+        held.finish().await;
+    }
 }

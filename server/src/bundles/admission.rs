@@ -31,24 +31,24 @@ pub struct AdmittedUpload {
     pub slot: UploadSlot,
 }
 
-/// An endorsed bundle on its way back to its publisher.
-struct HeldBytes {
-    /// The endorsed `.crisp` file.
+/// A bundle on its way to a client.
+struct HeldBytes<S> {
+    /// The `.crisp` file.
     bytes: Vec<u8>,
     /// Released with the bytes.
-    _slot: UploadSlot,
+    _slot: S,
 }
 
-impl AsRef<[u8]> for HeldBytes {
+impl<S> AsRef<[u8]> for HeldBytes<S> {
     fn as_ref(&self) -> &[u8] {
         &self.bytes
     }
 }
 
-/// `bytes`, holding the upload's `slot` until the last of them is sent, so a
-/// client that stops reading its answers holds no more of them than it could
-/// uploads.
-pub(super) fn held(bytes: Vec<u8>, slot: UploadSlot) -> Bytes {
+/// `bytes`, holding `slot`, an upload's or a download's, until the last of
+/// them is sent, so clients that stop reading their answers hold no more of
+/// them than there are slots.
+pub(super) fn held<S: Send + 'static>(bytes: Vec<u8>, slot: S) -> Bytes {
     Bytes::from_owner(HeldBytes { bytes, _slot: slot })
 }
 

@@ -15,7 +15,7 @@ use tokio::sync::Semaphore;
 use crate::auth::SessionAuthenticator;
 use crate::config::Config;
 use crate::error::Internal;
-use crate::limits::{Limiter, Limits, MemoryLimiter, Throttle, UploadSlots};
+use crate::limits::{DownloadSlots, Limiter, Limits, MemoryLimiter, Throttle, UploadSlots};
 use crate::metrics::Metrics;
 use crate::oidc::{Provider, Transport};
 use crate::platform::PlatformKey;
@@ -151,6 +151,8 @@ pub struct App {
     /// `POST /bundles` ([`crate::bundles::admission`]), not injection.
     #[provide(skip)]
     pub uploads: UploadSlots,
+    /// The bundles this process may be sending at once.
+    pub downloads: DownloadSlots,
     /// The bounded pool verification and endorsement run on.
     pub cpu: CpuPool,
     /// The OpenID Connect provider sign-in goes through.
@@ -169,7 +171,8 @@ impl App {
     /// Assembles the context from its parts, with fresh in-process
     /// rate-limit counters ([`MemoryLimiter`]) enforcing
     /// `config.http.limits`, [`UploadSlots`] bounded by
-    /// `config.http.uploads`, a fresh [`Metrics`] registry, and a [`CpuPool`]
+    /// `config.http.uploads`, [`DownloadSlots`] bounded by
+    /// `config.http.downloads`, a fresh [`Metrics`] registry, and a [`CpuPool`]
     /// bounded by `config.http.verify_concurrency`. A server sharing its
     /// database with other replicas swaps the counters for shared ones with
     /// [`App::with_limiter`]. A server whose `config.oidc` names a provider
@@ -182,6 +185,7 @@ impl App {
             Arc::new(MemoryLimiter::new()),
         )));
         let uploads = UploadSlots::new(config.http.uploads);
+        let downloads = DownloadSlots::new(config.http.downloads);
         let metrics = Metrics::new();
         let cpu = CpuPool::new(config.http.verify_concurrency, metrics.clone());
         Self {
@@ -190,6 +194,7 @@ impl App {
             settings: Settings(config),
             throttle,
             uploads,
+            downloads,
             cpu,
             oidc: Oidc::default(),
             metrics,

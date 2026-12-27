@@ -15,87 +15,24 @@ use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use common::{Harness, MockStorage, platform, test_config};
+use common::listener::{BOUND, limited, read_to_close, serve, serve_over, server, status};
+use common::{Harness, MockStorage, test_config};
 use crisp_core::sign::SecretKeySet;
 use crisp_server::config::{Config, ConnectionLimits, ProxyTrust};
 use crisp_server::limits::{Budget, UploadLimits};
 use crisp_server::state::App;
-use crisp_server::storage::Storage;
 use kynos::http::StatusCode;
-use kynos::server::{Running, Server};
+use kynos::server::Running;
 use kynos::test::TestClient;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
-
-/// How long any one exchange may take before the test fails rather than hangs.
-const BOUND: Duration = Duration::from_secs(10);
-
-/// Serves the real router under `config` on an ephemeral loopback port,
-/// returning its address and the handle that keeps it serving: dropping the
-/// handle shuts the server down.
-async fn serve(config: Config) -> (SocketAddr, Running<App>) {
-    serve_over(config, Arc::new(MockStorage::default())).await
-}
-
-/// [`serve`] over `storage`.
-async fn serve_over(config: Config, storage: Arc<MockStorage>) -> (SocketAddr, Running<App>) {
-    let running = server_over(config, storage)
-        .bind("127.0.0.1:0")
-        .prepare()
-        .await
-        .expect("the listener binds")
-        .spawn();
-    let address = running.local_addr().expect("a TCP listener is bound");
-    (address, running)
-}
-
-/// The real router over mock storage, in the server `config` configures.
-fn server(config: Config) -> Server<App> {
-    server_over(config, Arc::new(MockStorage::default()))
-}
-
-/// [`server`] over `storage`.
-fn server_over(config: Config, storage: Arc<MockStorage>) -> Server<App> {
-    let storage: Arc<dyn Storage> = storage;
-    let limits = config.http.connections;
-    let service = crisp_server::router(&config.http)
-        .build(App::new(storage, Arc::new(platform()), Arc::new(config)))
-        .expect("router builds");
-    crisp_server::routes::server(service, &limits)
-}
-
-/// A configuration whose listener is held to `limits`.
-fn limited(limits: ConnectionLimits) -> Config {
-    let mut config = test_config();
-    config.http.connections = limits;
-    config
-}
 
 /// Sends `request` on a fresh connection and reads until the server closes it.
 async fn exchange(address: SocketAddr, request: &str) -> String {
     let mut stream = TcpStream::connect(address).await.expect("connects");
     stream.write_all(request.as_bytes()).await.expect("sends");
     read_to_close(&mut stream).await
-}
-
-/// Reads everything the server sends until it closes the connection.
-async fn read_to_close(stream: &mut TcpStream) -> String {
-    let mut response = Vec::new();
-    timeout(BOUND, stream.read_to_end(&mut response))
-        .await
-        .expect("the server answers within the bound")
-        .expect("reads");
-    String::from_utf8_lossy(&response).into_owned()
-}
-
-/// The status code on a raw response's status line.
-fn status(response: &str) -> u16 {
-    response
-        .split(' ')
-        .nth(1)
-        .and_then(|code| code.parse().ok())
-        .unwrap_or_else(|| panic!("no status line in {response:?}"))
 }
 
 /// A `GET` that closes its connection, sent as from `forwarded_for` when given.

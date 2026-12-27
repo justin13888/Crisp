@@ -11366,7 +11366,7 @@
         "summary": "Removes every revision of a document that the caller published, leaving revisions co-authors published."
       },
       "get": {
-        "description": "Answers 410 `removed`, with the reason category, once an administrator\nhas taken every remaining revision down.\n\nPublic unless `CRISP_READ_ACCESS=accounts`, which asks for a session.",
+        "description": "Answers 410 `removed`, with the reason category, once an administrator\nhas taken every remaining revision down.\n\nBounded in how many downloads may be in flight (see [`crate::limits`]):\npast the bound one waits a few seconds for its turn, and is then refused\n429 `rate_limited` if its own address holds too many, or 503 `unavailable`\nif the server does, both with `Retry-After`.\n\nPublic unless `CRISP_READ_ACCESS=accounts`, which asks for a session.",
         "operationId": "get_latest",
         "parameters": [
           {
@@ -11593,6 +11593,46 @@
             },
             "description": "Removed"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "const": "rate_limited",
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "urn:crisp:problem:too-many-requests",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Too many requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until the request would be allowed (at least 1).",
+                "required": true,
+                "schema": {
+                  "format": "uint64",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "500": {
             "content": {
               "application/problem+json": {
@@ -11607,30 +11647,66 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "allOf": [
+                  "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Problem"
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "unavailable",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:service-unavailable",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
+                        }
+                      ]
                     },
                     {
-                      "properties": {
-                        "code": {
-                          "const": "unavailable",
-                          "type": "string"
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
                         },
-                        "type": {
-                          "const": "urn:crisp:problem:service-unavailable",
-                          "type": "string"
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "unavailable",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:downloads-full",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
                         }
-                      },
-                      "required": [
-                        "code"
                       ]
                     }
                   ]
                 }
               }
             },
-            "description": "Service unavailable"
+            "description": "Service unavailable; Too many downloads in flight",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until the request would be allowed (at least 1).",
+                "schema": {
+                  "format": "uint64",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -11919,7 +11995,7 @@
         "summary": "Removes one revision the caller published."
       },
       "get": {
-        "description": "Answers 410 `removed`, with the reason category, when an administrator\ntook the revision or its whole document down.\n\nPublic unless `CRISP_READ_ACCESS=accounts`, which asks for a session.",
+        "description": "Answers 410 `removed`, with the reason category, when an administrator\ntook the revision or its whole document down.\n\nBounded in how many downloads may be in flight, as [`get_latest`] is.\n\nPublic unless `CRISP_READ_ACCESS=accounts`, which asks for a session.",
         "operationId": "get_exact",
         "parameters": [
           {
@@ -12155,6 +12231,46 @@
             },
             "description": "Removed"
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Problem"
+                    },
+                    {
+                      "properties": {
+                        "code": {
+                          "const": "rate_limited",
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "urn:crisp:problem:too-many-requests",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ]
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Too many requests",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until the request would be allowed (at least 1).",
+                "required": true,
+                "schema": {
+                  "format": "uint64",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "500": {
             "content": {
               "application/problem+json": {
@@ -12169,30 +12285,66 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "allOf": [
+                  "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Problem"
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "unavailable",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:service-unavailable",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
+                        }
+                      ]
                     },
                     {
-                      "properties": {
-                        "code": {
-                          "const": "unavailable",
-                          "type": "string"
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
                         },
-                        "type": {
-                          "const": "urn:crisp:problem:service-unavailable",
-                          "type": "string"
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "unavailable",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:downloads-full",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
                         }
-                      },
-                      "required": [
-                        "code"
                       ]
                     }
                   ]
                 }
               }
             },
-            "description": "Service unavailable"
+            "description": "Service unavailable; Too many downloads in flight",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until the request would be allowed (at least 1).",
+                "schema": {
+                  "format": "uint64",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
         "security": [

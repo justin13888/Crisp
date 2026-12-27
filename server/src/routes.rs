@@ -20,6 +20,7 @@ use kynos::router::group::Group;
 use kynos::router::service::Service;
 use kynos::server::Server;
 use kynos::server::protocol::http1::Http1Config;
+use kynos::server::tcp::TcpKeepAlive;
 use kynos::{Router, routes};
 
 use crate::auth::SessionToken;
@@ -120,8 +121,8 @@ pub fn router(
         auth::sessions::sessions,
         auth::account_profile,
         quota::account_usage,
-        bundles::get_latest,
-        bundles::get_exact,
+        bundles::retrieval::get_latest,
+        bundles::retrieval::get_exact,
         search::browse,
         search::search,
         bundles::publish.intercept(BodySize::new(options.max_bundle_bytes)),
@@ -180,21 +181,27 @@ fn security_headers() -> SecurityHeaders<false, true> {
 ///
 /// The header timeout bounds both how long a client may take to send a
 /// request head and how long an idle keep-alive connection is kept. The body
-/// idle timeout answers 408 to an upload that stops sending. Connections past
-/// `max_connections` wait in the accept backlog, and with one request in
-/// flight per HTTP/1.1 connection that bounds the requests in flight at once.
+/// idle timeout answers 408 to an upload that stops sending. The response idle
+/// timeout closes the connection of a client that takes nothing of its answer
+/// for that long; the kernel keeps it (`TCP_USER_TIMEOUT`), so it holds on
+/// Linux only. Connections past `max_connections` wait in the accept backlog,
+/// and with one request in flight per HTTP/1.1 connection that bounds the
+/// requests in flight at once.
 #[must_use]
 pub fn server<C: 'static>(service: Service<C>, limits: &ConnectionLimits) -> Server<C> {
     tracing::info!(
         protocol = "HTTP/1.1",
         header_timeout_secs = limits.header_timeout.as_secs(),
         body_idle_timeout_secs = limits.body_idle_timeout.as_secs(),
+        response_idle_timeout_secs = limits.response_idle_timeout.as_secs(),
         max_connections = limits.max_connections.get(),
         "connection limits"
     );
+    let sending = TcpKeepAlive::default().user_timeout(Some(limits.response_idle_timeout));
     Server::new(service)
         .http1(Http1Config::default().header_read_timeout(Some(limits.header_timeout)))
         .request_body_idle_timeout(Some(limits.body_idle_timeout))
+        .tcp_keepalive(Some(sending))
         .max_connections(limits.max_connections)
 }
 

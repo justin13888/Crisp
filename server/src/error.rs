@@ -1,6 +1,6 @@
 //! The API error vocabulary and its RFC 9457 projection.
 //!
-//! Every failure a handler can produce is one of seventeen *kinds*, each a struct
+//! Every failure a handler can produce is one of eighteen *kinds*, each a struct
 //! deriving [`kynos::ApiError`] with a fixed status and a stable,
 //! machine-readable `code` extension member:
 //!
@@ -22,6 +22,7 @@
 //! | [`Internal`]                 | 500    | `internal`                  |
 //! | [`ServiceUnavailable`]       | 503    | `unavailable`               |
 //! | [`UploadsFull`]              | 503    | `unavailable`               |
+//! | [`DownloadsFull`]            | 503    | `unavailable`               |
 //! | [`StorageFull`]              | 507    | `storage_full`              |
 //!
 //! Each operation then names exactly the kinds it can produce in its own
@@ -46,7 +47,7 @@ pub use extension::ReportExtension;
 pub use moderation::{AccountSuspended, ReauthenticationRequired, Removed, RemovedConflict};
 pub use oidc::OidcRequired;
 pub use quota::{QuotaExceeded, StorageFull};
-pub use throttle::{RetryAfter, TooManyRequests, UploadsFull};
+pub use throttle::{DownloadsFull, RetryAfter, TooManyRequests, UploadsFull};
 
 /// The `type` URI prefix every Crisp problem shares.
 pub const PROBLEM_BASE: &str = "urn:crisp:problem:";
@@ -67,8 +68,8 @@ pub mod code {
     pub const CONFLICT: &str = "conflict";
     /// A bundle failed the A–E verification pipeline.
     pub const VERIFICATION_FAILED: &str = "verification_failed";
-    /// An operation's rate-limit budget is exhausted, or the account has too
-    /// many uploads in flight.
+    /// An operation's rate-limit budget is exhausted, or the caller has too
+    /// many uploads or downloads in flight.
     pub const RATE_LIMITED: &str = "rate_limited";
     /// A publish would exceed one of the account's storage quotas.
     pub const QUOTA_EXCEEDED: &str = "quota_exceeded";
@@ -83,7 +84,7 @@ pub mod code {
     /// An unexpected server-side failure.
     pub const INTERNAL: &str = "internal";
     /// The database is unreachable or overloaded, or the server holds as many
-    /// uploads as it can; retry later.
+    /// uploads or downloads as it can; retry later.
     pub const UNAVAILABLE: &str = "unavailable";
 }
 
