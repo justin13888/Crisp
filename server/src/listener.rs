@@ -11,6 +11,7 @@
 use std::io;
 use std::net::{SocketAddr, TcpListener};
 
+use eyre::WrapErr;
 use tokio::net::{TcpSocket, lookup_host};
 
 /// The send buffer asked for each connection: 64 KiB, of which Linux makes
@@ -22,17 +23,23 @@ pub const SEND_BUFFER_BYTES: u32 = 64 * 1024;
 /// asked for; the kernel lowers it to its own ceiling (`somaxconn`).
 const BACKLOG: u32 = i32::MAX.unsigned_abs();
 
-/// Listens on every address `address`, a `host:port`, resolves to, for
-/// [`crate::routes::server`] to serve.
+/// Listens on every address `address`, the `host:port` in `CRISP_BIND_ADDR`,
+/// resolves to, for [`crate::routes::server`] to serve.
 ///
 /// # Errors
 ///
-/// Returns an error if `address` resolves to nothing, or if any address it
-/// resolves to cannot be bound.
-pub async fn listen(address: &str) -> io::Result<Vec<TcpListener>> {
+/// Returns an error that names the setting and `address` if `address` cannot be
+/// resolved, or if any address it resolves to cannot be bound.
+pub async fn listen(address: &str) -> eyre::Result<Vec<TcpListener>> {
     let mut listeners = Vec::new();
-    for resolved in lookup_host(address).await? {
-        listeners.push(listen_on(resolved)?);
+    let addresses = lookup_host(address)
+        .await
+        .wrap_err_with(|| format!("could not resolve CRISP_BIND_ADDR `{address}`"))?;
+    for resolved in addresses {
+        let listener = listen_on(resolved).wrap_err_with(|| {
+            format!("could not bind {resolved}, from CRISP_BIND_ADDR `{address}`")
+        })?;
+        listeners.push(listener);
         tracing::info!(
             address = %resolved,
             send_buffer_bytes = SEND_BUFFER_BYTES,
@@ -40,10 +47,7 @@ pub async fn listen(address: &str) -> io::Result<Vec<TcpListener>> {
         );
     }
     if listeners.is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::AddrNotAvailable,
-            format!("{address} resolves to no address"),
-        ));
+        eyre::bail!("CRISP_BIND_ADDR `{address}` resolves to no address");
     }
     Ok(listeners)
 }
@@ -93,11 +97,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_address_in_use_or_malformed_is_refused() {
+    async fn an_address_in_use_is_refused_by_name() {
         let held = listen("127.0.0.1:0").await.unwrap();
         let taken = held[0].local_addr().unwrap().to_string();
         let error = listen(&taken).await.unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
-        assert!(listen("no port").await.is_err());
+        assert_eq!(
+            error.to_string(),
+            format!("could not bind {taken}, from CRISP_BIND_ADDR `{taken}`")
+        );
+        let cause = error.downcast_ref::<io::Error>().unwrap();
+        assert_eq!(cause.kind(), io::ErrorKind::AddrInUse);
+    }
+
+    #[tokio::test]
+    async fn an_address_that_cannot_be_resolved_is_refused_by_name() {
+        let error = listen("no port").await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "could not resolve CRISP_BIND_ADDR `no port`"
+        );
+        assert!(error.downcast_ref::<io::Error>().is_some());
     }
 }
