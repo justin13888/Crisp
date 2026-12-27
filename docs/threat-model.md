@@ -151,7 +151,7 @@ hardware key.
 | Publishing as someone else, or taking over a document id | The full A–E verification runs on every upload; E1 requires the document owner's signature, and the caller must be one of the bundle's authors. |
 | A crafted bundle exhausts memory or CPU | `CRISP_MAX_BUNDLE_BYTES` caps the body; the spec §12 limits bound the parser; verification runs on a bounded CPU pool (`CRISP_VERIFY_CONCURRENCY`). |
 | Uploads held open exhaust memory | The session, the publish budget, and the uploads in flight, per account and in total (`CRISP_MAX_UPLOADS_PER_ACCOUNT`, `CRISP_MAX_UPLOADS`), are checked before any of the body is read ([sizing](deployment.md#memory)). |
-| Downloads left unread exhaust memory | The downloads in flight, per client address and in total (`CRISP_MAX_DOWNLOADS_PER_CLIENT`, `CRISP_MAX_DOWNLOADS`), are bounded before a bundle is loaded; the kernel's send buffer, which no slot counts, is kept small on each connection and bounded by `CRISP_MAX_CONNECTIONS`; and a client that takes nothing of its answer for `CRISP_RESPONSE_IDLE_TIMEOUT_SECS` is disconnected ([sizing](deployment.md#memory)). |
+| Downloads left unread exhaust memory | The downloads in flight, per client address and in total (`CRISP_MAX_DOWNLOADS_PER_CLIENT`, `CRISP_MAX_DOWNLOADS`), are bounded before a bundle is loaded; the kernel's send buffer, which no slot counts, is kept small on each connection and, while connections are open, bounded by `CRISP_MAX_CONNECTIONS`; and a client that takes nothing of its answer for `CRISP_RESPONSE_IDLE_TIMEOUT_SECS` is disconnected ([sizing](deployment.md#memory)). |
 | Double endorsement | An upload already carrying any endorsement is refused. |
 | Filling the disk | Per-account byte and bundle quotas and an optional server-wide cap ([policy §2](public-server-policy.md#2-quotas)); `CRISP_LIMIT_PUBLISH` per account. |
 | Abusive or unlawful content stays endorsed | Takedown removes the bundles and **revokes their endorsements**; connected clients then fail them with `E.SIG.REVOKED` (spec §8.8). A revoked bundle is never endorsed again, even after the takedown is lifted. |
@@ -167,6 +167,15 @@ or time the response. The server ends only a transfer that has stopped, so
 behind an ingress that does neither, a client that keeps trickling holds its
 slot for as long as it does. Traefik's buffering and a Gateway route's
 `timeouts.request` cover the response.
+
+Residual: `CRISP_MAX_CONNECTIONS` does not count a connection the server has
+closed, but the kernel keeps an answer left unread on it, up to about 0.2 MB,
+until the client takes it or has taken nothing for
+`CRISP_RESPONSE_IDLE_TIMEOUT_SECS`; one that keeps taking a little can hold it
+longer. How many there are depends on the rate of requests and how long each is
+held, with no account needed where reading is public. An ingress that buffers
+responses takes them at once; otherwise the pod's memory limit needs room for
+them ([sizing](deployment.md#memory)).
 
 Residual: revocation reaches only readers that contact the server; copies
 held offline keep verifying (spec §8.8, §11.3). The endorsement's time is the

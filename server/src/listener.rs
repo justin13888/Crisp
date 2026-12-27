@@ -5,8 +5,14 @@
 //! bundle that fits it leaves the server's hands at once, and with them its
 //! download slot ([`crate::limits::DownloadSlots`]), while a pod's memory
 //! limit still counts it. So the buffer is kept to [`SEND_BUFFER_BYTES`]: past
-//! that a bundle waits in its slot, and what the slots do not count is bounded
-//! by the connection cap (docs/deployment.md, "Memory").
+//! that a bundle waits in its slot, and what the slots do not count is at most
+//! one small buffer per connection.
+//!
+//! The connection cap bounds those buffers only while the connections are open.
+//! One the server has closed gives its place back at once, while the kernel
+//! keeps its buffer until the client takes the rest, or has taken nothing for
+//! the response idle timeout. How many of those there are depends on the rate
+//! of requests (docs/deployment.md, "Memory").
 
 use std::io;
 use std::net::{SocketAddr, TcpListener};
