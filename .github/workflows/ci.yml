@@ -1,3 +1,5 @@
+# What vibe-check has no check for: mutation testing, the images and the smoke
+# test. vibe-check.yml runs every other check.
 name: CI
 
 on:
@@ -10,138 +12,6 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  file-size:
-    name: File size
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: taiki-e/install-action@just
-      - name: Gate tests
-        run: just file-size-test
-      - name: File size
-        run: just file-size
-
-  dockerfiles:
-    name: Base images are pinned
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
-        with:
-          tool: just
-      - name: Every FROM names a digest
-        run: just dockerfiles-check
-
-  manifests:
-    name: Kubernetes manifests
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    env:
-      CONTAINER_ENGINE: docker
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
-        with:
-          tool: just
-      - name: Render and validate every combination
-        run: just manifests-check
-
-  # deny.toml names the exceptions.
-  advisories:
-    name: Dependency advisories
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      # cargo-deny reads the dependency graph from cargo.
-      - run: rustup toolchain install
-      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
-        with:
-          tool: just,cargo-deny@0.22.3
-      - name: Cargo.lock has no known advisory
-        run: just advisories
-
-  rust:
-    name: Rust workspace (core + server + wasm)
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: crisp
-          POSTGRES_PASSWORD: crisp
-          POSTGRES_DB: crisp
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U crisp"
-          --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
-      CRISP_TEST_DATABASE_URL: postgresql://crisp:crisp@localhost:5432/crisp
-    steps:
-      - uses: actions/checkout@v4
-      # Installs the channel and components rust-toolchain.toml names. `rustup show`
-      # would accept whatever stable the runner image already has.
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - name: Format check
-        run: cargo fmt --check
-      - name: Lint
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      # Includes the compliance-suite and OpenAPI-contract freshness tests,
-      # and the PostgreSQL tests against the service above.
-      - name: Test
-        run: cargo test --workspace
-      - uses: taiki-e/install-action@just
-      # The pinned snapshots change only with the rules file that pins them.
-      - uses: actions/cache@v4
-        with:
-          path: target/ingredients-cache
-          key: ingredient-sources-${{ hashFiles('tools/ingredients/rules/rules.toml') }}
-      # Fetches the pinned open-data snapshots (on a cache miss) and
-      # regenerates the index in memory.
-      - name: Ingredient index is current
-        run: just ingredients-check
-
-  # The newest supported PostgreSQL major version; the job above runs the same
-  # tests on the oldest. docs/deployment.md names both.
-  postgres-18:
-    name: Server database tests (PostgreSQL 18)
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    services:
-      postgres:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_USER: crisp
-          POSTGRES_PASSWORD: crisp
-          POSTGRES_DB: crisp
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U crisp"
-          --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
-      CRISP_TEST_DATABASE_URL: postgresql://crisp:crisp@localhost:5432/crisp
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      # Every test binary that connects to CRISP_TEST_DATABASE_URL.
-      - name: Test
-        run: cargo test -p crisp-server --test 'postgres*' --test boot
-
   # Each shard tests its own share of the mutants, so a large change finishes
   # within the limit. `mutants` below is the one result for all of them.
   mutants-shard:
@@ -223,66 +93,29 @@ jobs:
           echo "Shards: $RESULT"
           [ "$RESULT" = success ]
 
+  # For client-mutants. vibe-check.yml builds and tests its own copy.
   wasm:
     name: Client engine (crisp-wasm)
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - name: Install wasm-bindgen-cli (the version Cargo.lock pins)
+      - name: Read the wasm-bindgen version Cargo.lock pins
+        id: wasm-bindgen
         run: |
           version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
-          cargo install wasm-bindgen-cli --version "$version" --locked
-      - uses: taiki-e/install-action@just
-      - name: Lint (wasm32)
-        run: cargo clippy -p crisp-wasm --target wasm32-unknown-unknown --all-targets -- -D warnings
-      - name: Test under Node
-        run: just wasm-test
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: just,wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
       - name: Build
         run: just wasm
-      - name: TypeScript declarations are current
-        run: git diff --exit-code -- client/src/generated
       - uses: actions/upload-artifact@v4
         with:
           name: crisp-wasm
           path: client/public/crisp-wasm
-
-  client:
-    name: Client (TypeScript)
-    needs: wasm
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: client
-    steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - uses: actions/download-artifact@v4
-        with:
-          name: crisp-wasm
-          path: client/public/crisp-wasm
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-      - name: Format check
-        run: bun x biome format .
-      - name: Lint
-        run: bun x biome lint .
-      - name: Type check
-        run: bun run typecheck
-      - name: Test
-        run: bun test
-      - name: Build
-        run: bun run build
-      - name: Install Playwright browser
-        run: bunx playwright install --with-deps chromium
-      - name: End-to-end
-        run: bun run e2e
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: playwright-report
-          path: client/playwright-report
 
   # Builds the images release.yml publishes on a version tag, and publishes
   # nothing. release.yml itself builds the crisp-mcp binaries on every change.
@@ -423,35 +256,3 @@ jobs:
           name: client-mutation-report
           path: client/reports/mutation
           if-no-files-found: ignore
-
-  coverage:
-    name: Coverage (Rust)
-    runs-on: ubuntu-latest
-    # The PostgreSQL tests fail rather than skip where CI is set, so coverage
-    # needs the same database as the test job (and so measures the SQL paths).
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: crisp
-          POSTGRES_PASSWORD: crisp
-          POSTGRES_DB: crisp
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U crisp"
-          --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
-      CRISP_TEST_DATABASE_URL: postgresql://crisp:crisp@localhost:5432/crisp
-    steps:
-      - uses: actions/checkout@v4
-      - run: rustup component add llvm-tools-preview
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@cargo-llvm-cov
-      - name: Generate coverage report
-        run: cargo llvm-cov --workspace --lcov --output-path lcov.info
-      - name: Coverage summary
-        run: cargo llvm-cov report --summary-only
-      - uses: actions/upload-artifact@v4
-        with:
-          name: coverage-report
-          path: lcov.info

@@ -3,12 +3,24 @@
 from __future__ import annotations
 
 import copy
+import re
+import subprocess
 import unittest
+from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import check_manifests as gate
 
 HOST = "crisp.example.com"
+# The API groups in deploy/ that Kubernetes does not have built in.
+CRD_GROUPS = {
+    "barmancloud.cnpg.io",
+    "gateway.networking.k8s.io",
+    "monitoring.coreos.com",
+    "postgresql.cnpg.io",
+    "traefik.io",
+}
 
 
 def _deployment(name: str) -> dict[str, Any]:
@@ -277,6 +289,50 @@ class Combinations(unittest.TestCase):
     def test_no_example_is_left_out(self) -> None:
         overlays = (gate.REPO_ROOT / "deploy/overlays").glob("example*")
         self.assertEqual(set(gate.EXAMPLES), {f"overlays/{path.name}" for path in overlays})
+
+
+def _groups_in_deploy() -> set[str]:
+    """The API group of every resource in deploy/, "v1" for the core group."""
+    deploy = gate.REPO_ROOT / "deploy"
+    return {
+        group
+        for part in ("base", "components", *gate.EXAMPLES)
+        for path in (deploy / part).rglob("*.yaml")
+        if path.name != "kustomization.yaml"
+        for group in re.findall(r"^apiVersion: *([^/\s]+)", path.read_text(), re.MULTILINE)
+    }
+
+
+class SchemaLocations(unittest.TestCase):
+    def test_every_built_in_group_is_looked_up_in_the_kubernetes_catalogue(self) -> None:
+        condition = re.match(r".*?{{if eq \.Group ([^}]*)}}", gate.SCHEMA_LOCATIONS[0])
+        assert condition is not None
+        built_in = set(re.findall(r'"([^"]+)"', condition[1]))
+        # A new group fails here until it is listed there or in CRD_GROUPS.
+        self.assertEqual(_groups_in_deploy() - CRD_GROUPS, built_in)
+
+
+class Validation(unittest.TestCase):
+    def validate(self, *results: tuple[int, str]) -> list[list[str]]:
+        """The commands run, when each ends with the status and output given."""
+        done = [subprocess.CompletedProcess([], code, out, "") for code, out in results]
+        tools = gate.Tools("engine", Path("/deploy"), Path("/kept"))
+        with mock.patch.object(subprocess, "run", side_effect=done) as run:
+            tools.validate("manifests")
+        return [call.args[0] for call in run.call_args_list]
+
+    def test_every_run_shares_the_fetched_schemas(self) -> None:
+        good = (0, "Summary: 1 resource found - Valid: 1, Skipped: 0")
+        commands = self.validate(good, good)
+        self.assertEqual(len(commands), len(gate.KUBERNETES_VERSIONS))
+        for command in commands:
+            self.assertIn("/kept:/schemas:z", command)
+            self.assertEqual(command[command.index("-cache") + 1], "/schemas")
+
+    def test_a_failed_or_partial_validation_is_refused(self) -> None:
+        for result in ((1, "invalid"), (0, "Summary: 1 resource found - Skipped: 1")):
+            with self.assertRaises(RuntimeError):
+                self.validate(result)
 
 
 if __name__ == "__main__":
