@@ -18,19 +18,51 @@ its sources. Install both.
 
 ## Install
 
+Start from the client you use:
+
+| Your client | What to do |
+| --- | --- |
+| Claude Code | [Install the plugin](#in-claude-code-as-a-plugin). It brings the skills and `crisp-mcp` together |
+| Claude Code without the plugin | [Get `crisp-mcp`](#in-any-other-client), then [add it to Claude Code](#claude-code) |
+| Claude Desktop, or any other MCP client | [Get `crisp-mcp`](#in-any-other-client), then [add it to your client](#claude-desktop-and-other-clients) |
+
+Use the way without the plugin if your server
+[asks for a client certificate](#servers-that-ask-for-a-client-certificate),
+which the plugin has no setting for, or if your platform has no
+[released binary](#a-released-binary).
+
 ### In Claude Code, as a plugin
 
-The `crisp-skills` plugin brings the skills and runs `crisp-mcp` itself, so
-there is no binary to install and no environment to set:
+1. In a terminal, install the plugin:
 
-```bash
-claude plugin marketplace add justin13888/crisp-skills
-claude plugin install crisp@crisp-skills
-```
+   ```bash
+   claude plugin marketplace add justin13888/crisp-skills
+   claude plugin install crisp@crisp-skills
+   ```
 
-Then run `/plugin configure crisp@crisp-skills` in Claude Code
-([settings](https://github.com/justin13888/crisp-skills#as-a-claude-code-plugin)).
-The rest of this section, and [Configure](#configure), are for other clients.
+2. Start Claude Code and fill in the
+   [settings](https://github.com/justin13888/crisp-skills#as-a-claude-code-plugin):
+
+   ```text
+   /plugin configure crisp@crisp-skills
+   ```
+
+   Every setting may stay empty. To save recipes, give your identity backup
+   (in the web app, *Settings → Identity → Download backup*; run `chmod 600`
+   on the file), its passphrase, and a display name. To publish and search,
+   also give the server and your username there.
+3. Run `/reload-plugins`, then [check that it worked](#check-that-it-worked).
+
+The plugin downloads `crisp-mcp` the first time it starts, so there is no
+binary to install and no environment variable to set.
+
+### In any other client
+
+1. Get `crisp-mcp`: download [a released binary](#a-released-binary), or build
+   it [from source](#from-source).
+2. [Configure](#configure) your client to run it.
+3. Get the skills: put the `crisp-skills` folders where your agent looks for
+   skills ([how](https://github.com/justin13888/crisp-skills#as-plain-skills)).
 
 ### A released binary
 
@@ -43,23 +75,31 @@ Each [release](https://github.com/justin13888/Crisp/releases) carries
 | Linux arm64 | `aarch64-unknown-linux-gnu` |
 | macOS arm64 (Apple silicon) | `aarch64-apple-darwin` |
 
-Download the archive and the checksums, verify, and put the binary on your
-`PATH`:
+1. Download the archive and the checksums, with `TARGET` set from the table:
 
-```bash
-TARGET=x86_64-unknown-linux-gnu
-base=https://github.com/justin13888/Crisp/releases/latest/download
-curl -fLO "$base/crisp-mcp-$TARGET.tar.gz"
-curl -fLO "$base/SHA256SUMS"
-sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 --check --ignore-missing SHA256SUMS
-tar -xzf "crisp-mcp-$TARGET.tar.gz" crisp-mcp
-mkdir -p ~/.local/bin
-install -m 755 crisp-mcp ~/.local/bin/
-```
+   ```bash
+   TARGET=x86_64-unknown-linux-gnu
+   base=https://github.com/justin13888/Crisp/releases/download/v0.1.0-rc.2
+   curl -fLO "$base/crisp-mcp-$TARGET.tar.gz"
+   curl -fLO "$base/SHA256SUMS"
+   ```
 
-Go on only if the check prints `OK` for the archive. For a particular version,
-replace `latest/download` with `download/v0.1.0-rc.2`; `latest` skips
-pre-releases, and finds nothing until the first full release.
+2. Verify the archive. Go on only if this prints `OK` for it:
+
+   ```bash
+   sha256sum --check --ignore-missing SHA256SUMS   # macOS: shasum -a 256 --check --ignore-missing SHA256SUMS
+   ```
+
+3. Unpack it and install the binary as `~/.local/bin/crisp-mcp`:
+
+   ```bash
+   tar -xzf "crisp-mcp-$TARGET.tar.gz" crisp-mcp
+   mkdir -p ~/.local/bin
+   install -m 755 crisp-mcp ~/.local/bin/
+   ```
+
+For another version, change the tag in `base`. `releases/latest/download`
+skips pre-releases, and finds nothing until the first full release.
 
 The Linux binaries need glibc 2.36 or newer (Debian 12, Ubuntu 24.04, Fedora
 37); on an older or musl-based system, build from source. The macOS binary is
@@ -72,11 +112,118 @@ not notarized, so macOS blocks it if you download it with a browser instead of
 cargo install --path mcp      # from a checkout of this repository
 ```
 
-This puts the `crisp-mcp` binary in `~/.cargo/bin`. An MCP client started from
-the desktop may not have either directory on its `PATH`; give it the binary's
-full path as the command.
+This installs the binary as `~/.cargo/bin/crisp-mcp`.
 
 ## Configure
+
+The plugin is configured with `/plugin configure`
+([above](#in-claude-code-as-a-plugin)); these steps are for every other
+client. To try `crisp-mcp` without saving recipes, skip step 1 and leave the
+`CRISP_` variables out.
+
+1. In the web app, download your identity backup (*Settings → Identity →
+   Download backup*). Store it and its passphrase where only you can read
+   them:
+
+   ```bash
+   mkdir -p ~/.config/crisp
+   mv ~/Downloads/crisp-identity.crispkey ~/.config/crisp/
+   (umask 077 && cat > ~/.config/crisp/passphrase)   # type the passphrase, then Enter and Ctrl-D
+   chmod 600 ~/.config/crisp/crisp-identity.crispkey ~/.config/crisp/passphrase
+   ```
+
+2. Add `crisp-mcp` to [Claude Code](#claude-code) or to
+   [another client](#claude-desktop-and-other-clients). Give the binary's full
+   path as the command, because a client started from the desktop may not have
+   its directory on `PATH`. That is `~/.local/bin/crisp-mcp` for a released
+   binary, and `~/.cargo/bin/crisp-mcp` for one built from source.
+3. Restart the client, then [check that it worked](#check-that-it-worked).
+
+Every variable, and the rules for servers, TLS, and key files, are in the
+[configuration reference](#configuration-reference).
+
+### Claude Code
+
+```bash
+claude mcp add crisp --scope user \
+  --env CRISP_KEY_FILE="$HOME/.config/crisp/crisp-identity.crispkey" \
+  --env CRISP_KEY_PASSPHRASE_FILE="$HOME/.config/crisp/passphrase" \
+  --env CRISP_DISPLAY_NAME="Your Name" \
+  -- "$HOME/.local/bin/crisp-mcp"
+```
+
+`--scope user` adds it for all your projects; without it, Claude Code adds it
+only for the current one. To publish and search, also pass
+`--env CRISP_SERVER_URL=https://crisp.example` and
+`--env CRISP_SERVER_USERNAME=you`.
+
+### Claude Desktop and other clients
+
+Add this to the client's MCP configuration file. Write every path in full,
+and leave out the two `CRISP_SERVER_` lines if you have no server:
+
+```json
+{
+  "mcpServers": {
+    "crisp": {
+      "command": "/home/you/.local/bin/crisp-mcp",
+      "env": {
+        "CRISP_KEY_FILE": "/home/you/.config/crisp/crisp-identity.crispkey",
+        "CRISP_KEY_PASSPHRASE_FILE": "/home/you/.config/crisp/passphrase",
+        "CRISP_DISPLAY_NAME": "Your Name",
+        "CRISP_SERVER_URL": "https://crisp.example",
+        "CRISP_SERVER_USERNAME": "you"
+      }
+    }
+  }
+}
+```
+
+## Check that it worked
+
+1. See that the server is connected. In Claude Code, run `/mcp`: it lists
+   `crisp`, or `plugin:crisp:crisp` for the plugin.
+2. Ask the model to call `crisp_status`. It names your library folder, and
+   says what is wrong with your key or your server if either cannot be used.
+   "No signing key is configured" is expected if you gave none.
+
+On a server that signs in through a provider, `crisp_status` also answers
+with a code to [approve once](#servers-that-sign-in-through-a-provider).
+
+## Troubleshooting
+
+### "Executable not found in $PATH"
+
+The client could not find the program it was told to run.
+
+- **`"stdio"`, from the plugin:** you have version `0.1.0` of the plugin,
+  which needed `crisp-mcp` on your `PATH`. Claude Code prints `stdio`, the
+  type of the server, in place of the missing program's name. Update the
+  plugin, restart Claude Code, and fill in the settings with
+  `/plugin configure crisp@crisp-skills`:
+
+  ```bash
+  claude plugin marketplace update crisp-skills
+  claude plugin update crisp@crisp-skills
+  ```
+
+  `claude plugin list` then shows version `0.1.0-rc.1` or later. It looks
+  older than `0.1.0`, but is newer.
+- **`"crisp-mcp"`, without the plugin:** give the binary's full path as the
+  command, as in [Configure](#configure).
+
+### "Connection closed"
+
+`crisp-mcp` started and then stopped, most often because a setting is there
+without its pair: a key file needs its passphrase, and a server needs a
+username. The reason is the last thing `crisp-mcp` wrote to stderr, which the
+client keeps in its MCP log. For Claude Code on Linux, that is under
+`~/.cache/claude-cli-nodejs/`, in a folder whose name starts with `mcp-logs-`.
+
+The plugin also stops this way when it cannot download `crisp-mcp`, or when
+your platform has no released binary.
+
+## Configuration reference
 
 `crisp-mcp` reads its configuration from the environment:
 
@@ -97,6 +244,8 @@ full path as the command.
 
 Nothing is required to start. Without a key, the model can still validate
 drafts and read your library, and `crisp_status` says what is missing.
+
+### Server address, TLS, and limits
 
 `CRISP_SERVER_URL` must be an `https://` URL. Signing in sends a signed login
 and receives a session token, and publishing sends your recipes, so a plain
@@ -122,6 +271,8 @@ of the answer arrives. A response may be at most 64 MiB, the format's limit
 on a whole `.crisp` file. A server that stalls past the timeout, or sends
 more than that, fails the tool call with an error that names the operation
 and the limit. An oversized answer is not read past the limit.
+
+### Key and passphrase files
 
 Keep the key file and the passphrase file readable only by you. On Unix,
 `crisp-mcp` refuses to unlock the key when either file grants its group or
@@ -196,35 +347,6 @@ machine a new device that you approve again.
 
 On a server that keeps its recipes to accounts, `crisp-mcp` also signs in to
 search and download. On any other it reads without signing in.
-
-### Claude Code
-
-```bash
-claude mcp add crisp \
-  --env CRISP_KEY_FILE="$HOME/.config/crisp/crisp-identity.crispkey" \
-  --env CRISP_KEY_PASSPHRASE_FILE="$HOME/.config/crisp/passphrase" \
-  --env CRISP_DISPLAY_NAME="Your Name" \
-  -- crisp-mcp
-```
-
-### Claude Desktop and other clients
-
-```json
-{
-  "mcpServers": {
-    "crisp": {
-      "command": "crisp-mcp",
-      "env": {
-        "CRISP_KEY_FILE": "/home/you/.config/crisp/crisp-identity.crispkey",
-        "CRISP_KEY_PASSPHRASE_FILE": "/home/you/.config/crisp/passphrase",
-        "CRISP_DISPLAY_NAME": "Your Name",
-        "CRISP_SERVER_URL": "https://crisp.example",
-        "CRISP_SERVER_USERNAME": "you"
-      }
-    }
-  }
-}
-```
 
 ## Tools
 
