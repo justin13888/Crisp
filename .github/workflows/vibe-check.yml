@@ -135,7 +135,11 @@ jobs:
       - name: Every planned check is in a group
         if: matrix.group == 'static'
         run: |
-          mapfile -t grouped < <(yq '.jobs.checks.strategy.matrix.include[].checks[] | "--check=" + .' .github/workflows/vibe-check.yml)
+          yq '.jobs.checks.strategy.matrix.include[].checks[] | "--check=" + .' \
+            .github/workflows/vibe-check.yml > "$RUNNER_TEMP/groups"
+          # Without a selection `plan` plans everything, so none must not pass.
+          test -s "$RUNNER_TEMP/groups"
+          mapfile -t grouped < "$RUNNER_TEMP/groups"
           vibe-check plan > "$RUNNER_TEMP/planned"
           vibe-check plan "${grouped[@]}" > "$RUNNER_TEMP/grouped"
           diff "$RUNNER_TEMP/planned" "$RUNNER_TEMP/grouped"
