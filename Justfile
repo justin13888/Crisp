@@ -33,6 +33,12 @@ lint-fix:
 test:
     cargo test --workspace
 
+# Needs cargo-deny (`cargo install cargo-deny --locked`) and network access, for
+# the advisory database. deny.toml holds the exceptions.
+# Check Cargo.lock against the RustSec advisory database
+advisories:
+    cargo deny --locked --workspace check --hide-inclusion-graph advisories
+
 # Check every package file against its line threshold and the shrinking baseline
 file-size:
     python3 -B scripts/check-file-size.py

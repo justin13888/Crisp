@@ -53,6 +53,24 @@ jobs:
       - name: Render and validate every combination
         run: just manifests-check
 
+  # deny.toml names the exceptions.
+  advisories:
+    name: Dependency advisories
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # cargo-deny reads the dependency graph from cargo.
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: just,cargo-deny@0.22.3
+      - name: Cargo.lock has no known advisory
+        run: just advisories
+
   rust:
     name: Rust workspace (core + server + wasm)
     runs-on: ubuntu-latest
