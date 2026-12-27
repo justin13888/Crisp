@@ -576,9 +576,10 @@ both ingress components out, and add to your overlay:
   [the one here](../deploy/components/gateway-api/network-policy.yaml) and
   change the namespace.
 
-The gateway must offer TLS 1.3, which [`crisp-mcp`](mcp.md#configure) requires,
-write the client's address into `X-Forwarded-For` itself, and accept request
-bodies a little over 16 MiB.
+The gateway must offer TLS 1.3, which
+[`crisp-mcp`](mcp.md#server-address-tls-and-limits) requires, write the client's
+address into `X-Forwarded-For` itself, and accept request bodies a little over
+16 MiB.
 
 ### Images and first apply
 
