@@ -309,9 +309,11 @@ answer small enough for the kernel's buffer frees both its slot and its place
 under `CRISP_MAX_CONNECTIONS` at once. The kernel still holds it, and the pod's
 limit still counts it, until the client takes it or has taken nothing for
 `CRISP_RESPONSE_IDLE_TIMEOUT_SECS`. So this memory grows with the rate of such
-requests, by up to about `0.2 MB × CRISP_RESPONSE_IDLE_TIMEOUT_SECS` for each
-one a second: 6 MB at the default of 30 seconds. Leave room for it above the sum
-of the bounds, or lower the timeout. The server's client is the ingress, so one
+requests. From clients that take nothing, it comes to about
+`0.2 MB × CRISP_RESPONSE_IDLE_TIMEOUT_SECS` for each one a second: 6 MB at the
+default of 30 seconds. That is not an upper bound: a client that keeps taking a
+little can hold its buffer longer. Leave room for this memory above the sum of
+the bounds, or lower the timeout. The server's client is the ingress, so one
 that takes each answer promptly, by buffering it, leaves almost none.
 
 Every request body but an upload is capped at 64 KiB, which no variable

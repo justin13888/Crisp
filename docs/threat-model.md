@@ -171,10 +171,11 @@ slot for as long as it does. Traefik's buffering and a Gateway route's
 Residual: `CRISP_MAX_CONNECTIONS` does not count a connection the server has
 closed, but the kernel keeps an answer left unread on it, up to about 0.2 MB,
 until the client takes it or has taken nothing for
-`CRISP_RESPONSE_IDLE_TIMEOUT_SECS`. Only the rate of requests bounds how many
-there are, with no account needed where reading is public. An ingress that
-buffers responses takes them at once; otherwise the pod's memory limit needs
-room for them ([sizing](deployment.md#memory)).
+`CRISP_RESPONSE_IDLE_TIMEOUT_SECS`; one that keeps taking a little can hold it
+longer. How many there are depends on the rate of requests and how long each is
+held, with no account needed where reading is public. An ingress that buffers
+responses takes them at once; otherwise the pod's memory limit needs room for
+them ([sizing](deployment.md#memory)).
 
 Residual: revocation reaches only readers that contact the server; copies
 held offline keep verifying (spec §8.8, §11.3). The endorsement's time is the
