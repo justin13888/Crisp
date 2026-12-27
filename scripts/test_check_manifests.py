@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import subprocess
 import unittest
 from pathlib import Path
@@ -12,6 +13,14 @@ from unittest import mock
 import check_manifests as gate
 
 HOST = "crisp.example.com"
+# The API groups in deploy/ that Kubernetes does not have built in.
+CRD_GROUPS = {
+    "barmancloud.cnpg.io",
+    "gateway.networking.k8s.io",
+    "monitoring.coreos.com",
+    "postgresql.cnpg.io",
+    "traefik.io",
+}
 
 
 def _deployment(name: str) -> dict[str, Any]:
@@ -280,6 +289,27 @@ class Combinations(unittest.TestCase):
     def test_no_example_is_left_out(self) -> None:
         overlays = (gate.REPO_ROOT / "deploy/overlays").glob("example*")
         self.assertEqual(set(gate.EXAMPLES), {f"overlays/{path.name}" for path in overlays})
+
+
+def _groups_in_deploy() -> set[str]:
+    """The API group of every resource in deploy/, "v1" for the core group."""
+    deploy = gate.REPO_ROOT / "deploy"
+    return {
+        group
+        for part in ("base", "components", *gate.EXAMPLES)
+        for path in (deploy / part).rglob("*.yaml")
+        if path.name != "kustomization.yaml"
+        for group in re.findall(r"^apiVersion: *([^/\s]+)", path.read_text(), re.MULTILINE)
+    }
+
+
+class SchemaLocations(unittest.TestCase):
+    def test_every_built_in_group_is_looked_up_in_the_kubernetes_catalogue(self) -> None:
+        condition = re.match(r".*?{{if eq \.Group ([^}]*)}}", gate.SCHEMA_LOCATIONS[0])
+        assert condition is not None
+        built_in = set(re.findall(r'"([^"]+)"', condition[1]))
+        # A new group fails here until it is listed there or in CRD_GROUPS.
+        self.assertEqual(_groups_in_deploy() - CRD_GROUPS, built_in)
 
 
 class Validation(unittest.TestCase):
