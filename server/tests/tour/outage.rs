@@ -100,6 +100,9 @@ impl Storage for DownStorage {
     async fn bundle_exact(&self, _: &str, _: &str) -> Result<Option<bundle::Model>, DbErr> {
         Err(down())
     }
+    async fn bundle_published(&self, _: &str, _: Option<&str>) -> Result<bool, DbErr> {
+        Err(down())
+    }
     async fn browse(&self, _: u64, _: u64) -> Result<Vec<recipe_index::Model>, DbErr> {
         Err(down())
     }

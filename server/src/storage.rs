@@ -9,7 +9,7 @@
 
 use async_trait::async_trait;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter,
+    ActiveModelTrait, ColumnTrait, DatabaseConnection, DbErr, EntityTrait, QueryFilter, SelectExt,
     TransactionTrait,
 };
 
@@ -185,6 +185,9 @@ pub trait Storage:
         doc_id: &str,
         revision: &str,
     ) -> Result<Option<bundle::Model>, DbErr>;
+    /// Whether anything is published under `doc_id` (as `revision`, when
+    /// given), without loading a bundle.
+    async fn bundle_published(&self, doc_id: &str, revision: Option<&str>) -> Result<bool, DbErr>;
 
     /// Lists documents, newest first, for paginated browsing: one row each,
     /// from the revision [`Self::bundle_latest`] answers with. A book is
@@ -357,6 +360,16 @@ impl Storage for PgStorage {
             .filter(bundle::Column::Revision.eq(revision))
             .one(&self.db)
             .await
+    }
+
+    #[tracing::instrument(level = "trace", skip(self))]
+    async fn bundle_published(&self, doc_id: &str, revision: Option<&str>) -> Result<bool, DbErr> {
+        let mut published = bundle::Entity::find().filter(bundle::Column::DocId.eq(doc_id));
+        if let Some(revision) = revision {
+            published = published.filter(bundle::Column::Revision.eq(revision));
+        }
+        // Selects a constant, so the bundle's bytes stay in the database.
+        published.exists(&self.db).await
     }
 
     #[tracing::instrument(level = "debug", skip(self))]

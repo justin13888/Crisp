@@ -208,11 +208,10 @@ pub async fn file_report(
     let reporter = caller.account.usr_id;
     tracing::Span::current().record("usr_id", reporter.as_str());
     let detail = checked_detail(request.detail)?;
-    let published = match &request.revision {
-        Some(revision) => storage.bundle_exact(&request.doc_id, revision).await?,
-        None => storage.bundle_latest(&request.doc_id).await?,
-    };
-    if published.is_none() {
+    let published = storage
+        .bundle_published(&request.doc_id, request.revision.as_deref())
+        .await?;
+    if !published {
         tracing::debug!("report refused: nothing published there");
         return Err(NotFound::new("no bundle with that document id (and revision)").into());
     }
