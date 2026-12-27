@@ -100,6 +100,12 @@ jobs:
           tool: just,wasm-bindgen@${{ steps.wasm-bindgen.outputs.version }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         if: matrix.client
+      # The pinned snapshots change only with the rules file that pins them.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: matrix.group == 'lint'
+        with:
+          path: target/ingredients-cache
+          key: ingredient-sources-${{ hashFiles('tools/ingredients/rules/rules.toml') }}
       # The client's real-engine tests skip themselves without crisp-wasm, and
       # repo.freshness.wasm builds it only after they have run. The committed
       # declarations are put back so that every check sees the commit.
