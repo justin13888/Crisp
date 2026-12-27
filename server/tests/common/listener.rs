@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crisp_server::config::{Config, ConnectionLimits};
+use crisp_server::listener::listen;
 use crisp_server::state::App;
 use crisp_server::storage::Storage;
 use kynos::server::{Running, Server};
@@ -26,11 +27,15 @@ pub async fn serve(config: Config) -> (SocketAddr, Running<App>) {
 
 /// [`serve`] over `storage`.
 pub async fn serve_over(config: Config, storage: Arc<MockStorage>) -> (SocketAddr, Running<App>) {
-    let running = server_over(config, storage)
-        .bind("127.0.0.1:0")
+    let listeners = listen("127.0.0.1:0").await.expect("the listener binds");
+    let running = listeners
+        .into_iter()
+        .fold(server_over(config, storage), |server, listener| {
+            server.listener(listener)
+        })
         .prepare()
         .await
-        .expect("the listener binds")
+        .expect("the server is prepared")
         .spawn();
     let address = running.local_addr().expect("a TCP listener is bound");
     (address, running)

@@ -275,24 +275,31 @@ the ingress, so the ingress must also buffer or time both the request body and
 the response. Traefik's buffering middleware and a Gateway route's
 `timeouts.request`, which the components in `deploy/` set, cover the response.
 
-Set four values together:
+Set five values together:
 
 - the **memory limit** of the pod, 1 GiB in `deploy/base`;
 - `CRISP_MAX_BUNDLE_BYTES`, the most one upload can be;
 - `CRISP_MAX_UPLOADS`, how many of those there can be;
-- `CRISP_MAX_DOWNLOADS`, how many bundles can be on their way out.
+- `CRISP_MAX_DOWNLOADS`, how many bundles can be on their way out;
+- `CRISP_MAX_CONNECTIONS`, how many clients can leave an answer unread, 512 in
+  `deploy/base`.
 
 An upload held open takes about its own size. Publishing it takes about nine
 times that for a moment, because the server decodes, endorses, and stores it:
 about 150 MB for a bundle of 16 MiB. A download takes about three times its
 size, for the bundle, the database connection that loaded it, and the socket:
-about 50 MB. So the limit needs about
-`(9 × CRISP_MAX_UPLOADS + 3 × CRISP_MAX_DOWNLOADS) × CRISP_MAX_BUNDLE_BYTES`,
+about 50 MB. The end of an answer frees its slot once the kernel has it, but the
+pod's limit still counts it until the client takes it. The server keeps that
+buffer small, so a connection holds at most about 0.2 MB outside the slots. So
+the limit needs about
+`(9 × CRISP_MAX_UPLOADS + 3 × CRISP_MAX_DOWNLOADS) × CRISP_MAX_BUNDLE_BYTES + 0.2 MB × CRISP_MAX_CONNECTIONS`,
 and room for everything else. The four uploads that `deploy/base` allows peaked
 at 0.7 GB when published together, eight at 1.2 GB. With 90 clients asking for
 a bundle of 16.7 MB and reading none of it, the four downloads it allows peaked
-at 0.2 GB, eight at 0.4 GB. `CRISP_MAX_CONNECTIONS` bounds neither, so leave it
-to the number of clients.
+at 0.2 GB, eight at 0.4 GB. A thousand connections that each left a bundle of
+60 kB unread, small enough to free its slot, held 0.16 GB. Together the bounds
+in `deploy/base` come to about 1 GB, so raise the limit before raising any of
+them.
 
 `deploy/base` also sets `MALLOC_MMAP_THRESHOLD_=1048576`, which the C library
 reads. Without it the allocator keeps large buffers after they are freed, and a

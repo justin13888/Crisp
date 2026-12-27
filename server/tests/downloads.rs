@@ -17,12 +17,16 @@ use common::{Fault, Harness, MockStorage};
 use crisp_server::config::{Config, ProxyTrust};
 use kynos::http::StatusCode;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
+use tokio::net::{TcpSocket, TcpStream};
 use tokio::time::{sleep, timeout};
 use tour::{DOWNLOADS, assert_throttled, one_download, store_download};
 
 /// The stored bundle's size.
 const BUNDLE: usize = 32 * 1024 * 1024;
+
+/// The receive buffer each client asks for, so that what it leaves unread is
+/// left with the server.
+const RECEIVE: u32 = 64 * 1024;
 
 /// Mock storage holding one bundle of [`BUNDLE`] octets.
 fn stored() -> Arc<MockStorage> {
@@ -43,7 +47,9 @@ fn behind_a_proxy(mut config: Config) -> Config {
 /// Asks for the bundle as `client`, reads the start of the answer, and leaves
 /// the rest unread. Returns the connection and what was read.
 async fn start_download(address: SocketAddr, client: &str) -> (TcpStream, String) {
-    let mut stream = TcpStream::connect(address).await.expect("connects");
+    let socket = TcpSocket::new_v4().expect("a socket");
+    socket.set_recv_buffer_size(RECEIVE).expect("a buffer");
+    let mut stream = socket.connect(address).await.expect("connects");
     let head = format!(
         "GET {} HTTP/1.1\r\nHost: crisp.test\r\nX-Forwarded-For: {client}\r\n\
          Connection: close\r\n\r\n",
@@ -90,6 +96,18 @@ async fn downloads_left_unread_are_bounded_per_client_and_in_total() {
     timeout(BOUND, retried).await.expect("the slot is freed");
 }
 
+/// The kernel would hold a bundle this small whole in a send buffer it may
+/// grow, and the memory with it, on every connection the server accepts.
+#[tokio::test]
+async fn a_download_the_kernel_could_hold_whole_keeps_its_slot() {
+    let storage = Arc::new(MockStorage::default());
+    store_download(&storage, 1024 * 1024);
+    let (address, _server) = serve_over(one_download(1), storage).await;
+    let (_unread, answer) = start_download(address, "").await;
+    assert_eq!(status(&answer), 200);
+    assert_refused(&start_download(address, "").await.1, 429);
+}
+
 /// The response idle timeout is the kernel's, which only Linux offers.
 #[cfg(target_os = "linux")]
 #[tokio::test]
@@ -130,14 +148,13 @@ async fn a_client_that_reads_slowly_is_served_to_the_end() {
     let mut read = answer.len();
     let mut chunk = vec![0u8; 4 * 1024 * 1024];
     loop {
-        sleep(Duration::from_millis(50)).await;
         match timeout(BOUND, stream.read(&mut chunk)).await {
             Ok(Ok(0)) => break,
             Ok(Ok(more)) => read += more,
             failed => panic!("cut off after {read} octets: {failed:?}"),
         }
         if started.elapsed() < idle + Duration::from_millis(500) {
-            sleep(Duration::from_millis(300)).await;
+            sleep(Duration::from_millis(350)).await;
         }
     }
     assert!(read > BUNDLE, "{read} octets arrived");

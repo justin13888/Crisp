@@ -44,6 +44,7 @@ pub mod error;
 pub mod index;
 pub mod ingredients;
 pub mod limits;
+pub mod listener;
 pub mod metrics;
 pub mod moderation;
 pub mod oidc;
@@ -165,6 +166,7 @@ pub async fn run() -> eyre::Result<()> {
         .observe(metrics.observer())
         .build(app)?;
 
+    let listeners = listener::listen(&config.bind_addr).await?;
     let exporter = match &config.observability.metrics_bind_addr {
         Some(address) => {
             let exporter = Exporter {
@@ -187,8 +189,10 @@ pub async fn run() -> eyre::Result<()> {
     );
 
     tracing::info!(trusted_proxies = %config.http.proxies.policy(), "client addresses");
-    let served = routes::server(service, &config.http.connections)
-        .bind(config.bind_addr.as_str())
+    let server = routes::server(service, &config.http.connections);
+    let served = listeners
+        .into_iter()
+        .fold(server, |server, listener| server.listener(listener))
         .graceful_shutdown(Shutdown::signals())
         .shutdown_timeout(SHUTDOWN_TIMEOUT)
         .serve()
