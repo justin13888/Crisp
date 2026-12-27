@@ -25,6 +25,16 @@ fn every_kind_carries_its_stable_code() {
             429,
         ),
         (
+            TooManyRequests::uploads_in_flight(2, std::time::Duration::ZERO).into_problem(),
+            code::RATE_LIMITED,
+            429,
+        ),
+        (
+            UploadsFull::new(std::time::Duration::ZERO).into_problem(),
+            code::UNAVAILABLE,
+            503,
+        ),
+        (
             QuotaExceeded::new(QuotaKind::Bytes, 1, 1, 1).into_problem(),
             code::QUOTA_EXCEEDED,
             403,

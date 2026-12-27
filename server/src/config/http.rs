@@ -10,7 +10,7 @@ use kynos::http::forwarded::{Network, ProxyHeader, TrustedProxies};
 
 use super::DEFAULT_MAX_BUNDLE_BYTES;
 use super::parse::parse_budget;
-use crate::limits::RateLimits;
+use crate::limits::{RateLimits, UploadLimits};
 
 /// The default time a client has to send a request head, and the longest an
 /// idle keep-alive connection is held open: 30 seconds.
@@ -35,6 +35,9 @@ pub struct HttpOptions {
     pub allowed_origins: Option<Vec<String>>,
     /// The per-operation abuse budgets (`CRISP_LIMIT_*`).
     pub limits: RateLimits,
+    /// How many uploads may be in flight at once (`CRISP_MAX_UPLOADS`,
+    /// `CRISP_MAX_UPLOADS_PER_ACCOUNT`).
+    pub uploads: UploadLimits,
     /// How many signature verifications and endorsements may run at once
     /// (`CRISP_VERIFY_CONCURRENCY`); see [`crate::state::CpuPool`].
     pub verify_concurrency: NonZeroUsize,
@@ -51,6 +54,7 @@ impl Default for HttpOptions {
             max_bundle_bytes: DEFAULT_MAX_BUNDLE_BYTES,
             allowed_origins: None,
             limits: RateLimits::default(),
+            uploads: UploadLimits::default(),
             verify_concurrency: default_verify_concurrency(),
             proxies: ProxyTrust::default(),
             connections: ConnectionLimits::default(),
@@ -168,6 +172,23 @@ pub(super) fn rate_limits(set: &impl Fn(&str) -> Option<String>) -> eyre::Result
         publish: limit("CRISP_LIMIT_PUBLISH", defaults.publish)?,
         suggest: limit("CRISP_LIMIT_SUGGEST", defaults.suggest)?,
         query: limit("CRISP_LIMIT_QUERY", defaults.query)?,
+    })
+}
+
+/// Reads the bounds on uploads in flight through `set`.
+///
+/// # Errors
+///
+/// Returns an error if a bound is not a positive integer.
+pub(super) fn upload_limits(set: &impl Fn(&str) -> Option<String>) -> eyre::Result<UploadLimits> {
+    let defaults = UploadLimits::default();
+    let count = |key: &str, default: NonZeroUsize| -> eyre::Result<NonZeroUsize> {
+        NonZeroUsize::new(super::parse_positive(key, set(key), default.get())?)
+            .ok_or_else(|| eyre!("{key} must be positive"))
+    };
+    Ok(UploadLimits {
+        server: count("CRISP_MAX_UPLOADS", defaults.server)?,
+        per_account: count("CRISP_MAX_UPLOADS_PER_ACCOUNT", defaults.per_account)?,
     })
 }
 
@@ -290,6 +311,25 @@ mod tests {
         assert_eq!(limits.header_timeout, Duration::from_secs(5));
         assert_eq!(limits.body_idle_timeout, Duration::from_secs(7));
         assert_eq!(limits.max_connections.get(), 64);
+    }
+
+    #[test]
+    fn upload_limits_are_read_from_the_environment() {
+        let read_limits = |vars: &[(&str, &str)]| read(vars, |set| upload_limits(&set));
+        assert_eq!(read_limits(&[]).unwrap(), UploadLimits::default());
+        let limits = read_limits(&[
+            ("CRISP_MAX_UPLOADS", "7"),
+            ("CRISP_MAX_UPLOADS_PER_ACCOUNT", "3"),
+        ])
+        .unwrap();
+        assert_eq!(limits.server.get(), 7);
+        assert_eq!(limits.per_account.get(), 3);
+        for key in ["CRISP_MAX_UPLOADS", "CRISP_MAX_UPLOADS_PER_ACCOUNT"] {
+            for bad in ["abc", "-5", "0", "1.5"] {
+                let error = read_limits(&[(key, bad)]).expect_err(&format!("{key}={bad}"));
+                assert!(error.to_string().contains(key), "{error}");
+            }
+        }
     }
 
     #[test]

@@ -66,6 +66,9 @@ sea-orm-migration = { version = "2.0.4", features = [
 ] }
 async-trait = "0.1"
 
+# The body type kynos sends; `Bytes::from_owner` ties an upload slot to one.
+bytes = "1.12"
+
 ciborium.workspace = true
 serde.workspace = true
 serde_json.workspace = true

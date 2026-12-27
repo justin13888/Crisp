@@ -1,11 +1,11 @@
 //! Per-operation abuse limits, driven through the real router: each budget's
-//! key, the 429 it answers with, the 503 it fails closed with, and the
-//! pagination offset cap.
+//! key, the 429 it answers with, the 503 it fails closed with, how long an
+//! upload holds its slot, and the pagination offset cap.
 
 mod common;
 mod tour;
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -89,6 +89,52 @@ async fn an_unauthenticated_publish_is_refused_before_it_is_counted() {
             .await
             .assert_status(StatusCode::UNAUTHORIZED);
     }
+}
+
+#[tokio::test]
+async fn an_upload_holds_its_slot_until_its_answer_is_read() {
+    let mut config = test_config();
+    config.http.uploads.per_account = NonZeroUsize::MIN;
+    let h = Harness::with_config(config);
+    let author = SecretKeySet::from_seed(&[72u8; 32]);
+    let token = h.register_and_login(&author, "slow").await;
+    let answer = h
+        .client
+        .post("/api/v1/bundles")
+        .bearer(&token)
+        .body("application/octet-stream", build_recipe_bundle(&author).0)
+        .send_streaming()
+        .await;
+    assert_eq!(answer.status(), StatusCode::CREATED);
+    assert_throttled(&h.publish(&token, vec![0x00]).await);
+    answer.finish().await;
+    h.publish(&token, vec![0x00])
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn an_upload_refused_for_want_of_a_slot_spends_no_budget() {
+    let mut config = test_config();
+    config.http.uploads.per_account = NonZeroUsize::MIN;
+    config.http.limits.publish =
+        Budget::new(NonZeroU32::new(2).unwrap(), Duration::from_secs(3600));
+    let h = Harness::with_config(config);
+    let author = SecretKeySet::from_seed(&[73u8; 32]);
+    let token = h.register_and_login(&author, "eager").await;
+    let upload = h.client.post("/api/v1/bundles").bearer(&token);
+    let answer = upload
+        .body("application/octet-stream", build_recipe_bundle(&author).0)
+        .send_streaming()
+        .await;
+    for _ in 0..3 {
+        assert_throttled(&h.publish(&token, vec![0x00]).await);
+    }
+    answer.finish().await;
+    h.publish(&token, vec![0x00])
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    assert_throttled(&h.publish(&token, vec![0x00]).await);
 }
 
 #[tokio::test]

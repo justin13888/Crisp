@@ -149,7 +149,7 @@ impl SessionAuthenticator {
     /// through it, or by a device whose approval is valid, counts, so turning
     /// the provider on ends every earlier one.
     /// The provider itself is never asked: its outage leaves sessions alone.
-    async fn account(
+    pub(crate) async fn account(
         presented: Presented<BearerToken>,
         context: &App,
     ) -> Result<AuthAccount, SessionError> {

@@ -10518,7 +10518,7 @@
     },
     "/api/v1/bundles": {
       "post": {
-        "description": "Answers 201 with the endorsed `.crisp` bytes; `Location` names the exact\nrevision just published. A bundle that fails verification is refused with\nits compliance report. Throttled per account (see [`crate::limits`]).\n\nThe endorsed bundle counts against the publisher's storage quotas: one\nthat would exceed them is refused 403 `quota_exceeded`, naming the quota\nand the numbers, and one that would exceed the server's total cap is\nrefused 507 `storage_full` (see [`crate::quota`]).\n\nA document an administrator took down is refused 409 `removed` until the\ntakedown is lifted; so is a revision taken down on its own, while other\nrevisions of its document may still be published. A bundle whose\nendorsement was revoked (spec §8.8) is refused 409 `conflict` even after\nthe takedown is lifted: revocation is permanent, so only a new revision\ncan be endorsed again.",
+        "description": "Answers 201 with the endorsed `.crisp` bytes; `Location` names the exact\nrevision just published. A bundle that fails verification is refused with\nits compliance report.\n\nThrottled per account (see [`crate::limits`]), and bounded in how many\nuploads may be in flight: an account with too many open is refused 429\n`rate_limited`, and a server holding all it can answers 503 `unavailable`,\nboth with `Retry-After`. Each is decided from the request head, before any\nof the body is read.\n\nThe endorsed bundle counts against the publisher's storage quotas: one\nthat would exceed them is refused 403 `quota_exceeded`, naming the quota\nand the numbers, and one that would exceed the server's total cap is\nrefused 507 `storage_full` (see [`crate::quota`]).\n\nA document an administrator took down is refused 409 `removed` until the\ntakedown is lifted; so is a revision taken down on its own, while other\nrevisions of its document may still be published. A bundle whose\nendorsement was revoked (spec §8.8) is refused 409 `conflict` even after\nthe takedown is lifted: revocation is permanent, so only a new revision\ncan be endorsed again.",
         "operationId": "publish",
         "requestBody": {
           "content": {
@@ -10999,30 +10999,66 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "allOf": [
+                  "oneOf": [
                     {
-                      "$ref": "#/components/schemas/Problem"
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
+                        },
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "unavailable",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:uploads-full",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
+                        }
+                      ]
                     },
                     {
-                      "properties": {
-                        "code": {
-                          "const": "unavailable",
-                          "type": "string"
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Problem"
                         },
-                        "type": {
-                          "const": "urn:crisp:problem:service-unavailable",
-                          "type": "string"
+                        {
+                          "properties": {
+                            "code": {
+                              "const": "unavailable",
+                              "type": "string"
+                            },
+                            "type": {
+                              "const": "urn:crisp:problem:service-unavailable",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code"
+                          ]
                         }
-                      },
-                      "required": [
-                        "code"
                       ]
                     }
                   ]
                 }
               }
             },
-            "description": "Service unavailable"
+            "description": "Too many uploads in flight; Service unavailable",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds until the request would be allowed (at least 1).",
+                "schema": {
+                  "format": "uint64",
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              }
+            }
           },
           "507": {
             "content": {

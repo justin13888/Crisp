@@ -208,6 +208,7 @@ impl Config {
                 max_bundle_bytes,
                 allowed_origins,
                 limits: http::rate_limits(&set)?,
+                uploads: http::upload_limits(&set)?,
                 verify_concurrency,
                 proxies: http::proxy_trust(&set)?,
                 connections: http::connection_limits(&set)?,
@@ -304,6 +305,7 @@ mod tests {
             ("CRISP_MAX_BUNDLE_BYTES", "1024"),
             ("CRISP_PURGE_INTERVAL_SECS", "5"),
             ("CRISP_VERIFY_CONCURRENCY", "3"),
+            ("CRISP_MAX_UPLOADS", "9"),
             (
                 "CRISP_ALLOWED_ORIGINS",
                 "http://localhost:3000, https://crisp.example",
@@ -314,6 +316,7 @@ mod tests {
         assert_eq!(config.http.max_bundle_bytes, 1024);
         assert_eq!(config.purge_interval_secs, 5);
         assert_eq!(config.http.verify_concurrency.get(), 3);
+        assert_eq!(config.http.uploads.server.get(), 9);
         assert_eq!(
             config.http.allowed_origins,
             Some(vec![

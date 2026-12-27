@@ -23,28 +23,30 @@ use kynos::http::media::OctetStream;
 use kynos::prelude::*;
 use sea_orm::ActiveValue::Set;
 
-use crate::auth::{AuthAccount, Reader, SessionToken, account_keyset};
+use crate::auth::{AuthAccount, Reader, account_keyset};
 use crate::db::bundle;
 use crate::error::{
     BadRequest, Conflict, Internal, NotFound, QuotaExceeded, Removed, RemovedConflict, StorageFull,
     VerificationFailed,
 };
 use crate::index;
-use crate::limits::{Operation, Throttle};
 use crate::operation_error;
 use crate::quota::Breach;
 use crate::state::{CpuPool, Platform, Settings, Store};
 use crate::storage::{BundleInsertError, InsertError, covering};
 use crate::util::now_epoch;
 
+pub mod admission;
 pub mod unpublish;
 
+use admission::{AdmittedUpload, UploadToken};
+
 operation_error! {
-    /// What `POST /bundles` can fail with.
+    /// What `POST /bundles` can fail with once its upload is admitted; see
+    /// [`admission::AdmissionError`] for what refuses it before that.
     pub enum PublishError {
-        BadRequest, Conflict, RemovedConflict, VerificationFailed, TooManyRequests,
-        QuotaExceeded, StorageFull,
-    } throttled
+        BadRequest, Conflict, RemovedConflict, VerificationFailed, QuotaExceeded, StorageFull,
+    }
 }
 
 impl From<Breach> for PublishError {
@@ -267,7 +269,13 @@ fn verify_and_endorse(
 ///
 /// Answers 201 with the endorsed `.crisp` bytes; `Location` names the exact
 /// revision just published. A bundle that fails verification is refused with
-/// its compliance report. Throttled per account (see [`crate::limits`]).
+/// its compliance report.
+///
+/// Throttled per account (see [`crate::limits`]), and bounded in how many
+/// uploads may be in flight: an account with too many open is refused 429
+/// `rate_limited`, and a server holding all it can answers 503 `unavailable`,
+/// both with `Retry-After`. Each is decided from the request head, before any
+/// of the body is read.
 ///
 /// The endorsed bundle counts against the publisher's storage quotas: one
 /// that would exceed them is refused 403 `quota_exceeded`, naming the quota
@@ -285,19 +293,17 @@ fn verify_and_endorse(
 // Each argument is an extractor kynos fills; none is passed by hand.
 #[allow(clippy::too_many_arguments)]
 pub async fn publish(
-    auth: Auth<SessionToken>,
+    upload: Auth<UploadToken>,
     Inject(storage): Inject<Store>,
     Inject(settings): Inject<Settings>,
     Inject(platform): Inject<Platform>,
-    Inject(throttle): Inject<Throttle>,
     Inject(cpu): Inject<CpuPool>,
     exact: Link<get_exact>,
     body: Binary<OctetStream>,
 ) -> Result<Created<Binary<OctetStream>>, PublishError> {
-    let caller = auth.into_inner();
+    let AdmittedUpload { caller, slot } = upload.into_inner();
     let usr_id = caller.account.usr_id.clone();
     tracing::Span::current().record("usr_id", usr_id.as_str());
-    throttle.check(Operation::Publish, &usr_id).await?;
     let body = body.into_inner();
     if body.is_empty() {
         return Err(BadRequest::new("empty request body").into());
@@ -306,17 +312,19 @@ pub async fn publish(
     tracing::debug!(bytes = body.len(), "verifying upload");
 
     // Verification and endorsement are CPU-bound; they run on the bounded
-    // pool so a burst of large uploads cannot stall the async workers.
+    // pool so a burst of large uploads cannot stall the async workers. The
+    // slot goes along: a client that leaves ends this handler, not the job.
+    let (endorsed, slot) = cpu
+        .run("publish", move || {
+            (verify_and_endorse(&body, &platform, &caller, now), slot)
+        })
+        .await?;
     let Endorsed {
         payload,
         content_hash,
         stored,
         endorsed_bytes,
-    } = cpu
-        .run("publish", move || {
-            verify_and_endorse(&body, &platform, &caller, now)
-        })
-        .await??;
+    } = endorsed?;
     let doc_id = payload.doc_id.0.clone();
     let tombstones = storage.tombstones(&doc_id).await?;
     if let Some(tombstone) = covering(&tombstones, Some(&stored.revision)) {
@@ -350,6 +358,8 @@ pub async fn publish(
         .map(|r| r.into_active_model(&content_hash))
         .collect::<Vec<_>>();
     let indexed = index_rows.len();
+    // Its blobs are as large as the upload, and storing can wait on the pool.
+    drop(payload);
     // Both ids come from the verified payload, so neither is empty, `.`, or
     // `..`: the values `Link::uri` cannot address.
     let location = exact.uri(RevisionPath {
@@ -376,7 +386,8 @@ pub async fn publish(
     }
 
     tracing::info!(%doc_id, revision = %stored.revision, kind = stored.kind, indexed, "bundle published");
-    Ok(Created::at(location, Binary::new(endorsed_bytes)))
+    let answer = admission::held(endorsed_bytes, slot);
+    Ok(Created::at(location, Binary::new(answer)))
 }
 
 /// Returns the latest endorsed bundle for a document.

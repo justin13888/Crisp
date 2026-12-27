@@ -95,6 +95,8 @@ startup. An empty file, like an empty variable, counts as unset.
 | `CRISP_QUOTA_BYTES_PER_ACCOUNT` | | 256 MiB | Endorsed bytes one account may store across all its revisions; at least `CRISP_MAX_BUNDLE_BYTES`, and set well above it, since the endorsed bundle is larger than the upload. Past it a publish answers 403 `quota_exceeded` |
 | `CRISP_QUOTA_BUNDLES_PER_ACCOUNT` | | `5000` | Bundles (revisions) one account may store; past it a publish answers 403 `quota_exceeded` |
 | `CRISP_MAX_STORED_BYTES` | | no cap | Endorsed bytes the whole server may store; past it a publish answers 507 `storage_full` |
+| `CRISP_MAX_UPLOADS` | | `4` | Uploads in flight at once in one server process, held open or being published; past it one is refused 503 with `Retry-After` before its body is read. Allow about 150 MB of memory for each ([memory](docs/deployment.md#memory)) |
+| `CRISP_MAX_UPLOADS_PER_ACCOUNT` | | `2` | The same for one account; past it 429 with `Retry-After` |
 | `CRISP_VERIFY_CONCURRENCY` | | CPU count | Signature verifications and endorsements run at once; more wait their turn |
 | `CRISP_SESSION_TTL_SECS` | | 30 days | Session lifetime |
 | `CRISP_CHALLENGE_TTL_SECS` | | 5 minutes | Login challenge lifetime |

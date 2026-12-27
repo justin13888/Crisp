@@ -48,6 +48,7 @@ What the ingress enforces and what the server does:
 | Total time to read a request body | ingress | The ingress buffers or times the whole body; the server only bounds idle gaps. |
 | Request body size | both | The ingress caps it a little above `CRISP_MAX_BUNDLE_BYTES` (16 MiB), so an oversized upload still reaches the server's documented `413` problem; the server's cap is the authority. |
 | Request-head and body-idle timeouts, connection cap | both | The server's own limits (`CRISP_HEADER_TIMEOUT_SECS`, `CRISP_BODY_IDLE_TIMEOUT_SECS`, `CRISP_MAX_CONNECTIONS`) still hold if the ingress is misconfigured. |
+| Uploads in flight (`CRISP_MAX_UPLOADS`, `CRISP_MAX_UPLOADS_PER_ACCOUNT`) | server | They protect the server's memory, and only it knows the account; an ingress that buffers bodies also keeps slow uploads from holding them ([Memory](#memory)). |
 | Rate budgets (`CRISP_LIMIT_*`) | server | They key on the account and username as well as the address, which only the server knows; the ingress supplies the client address through `CRISP_TRUSTED_PROXIES` ([Client addresses](#client-addresses)). |
 | Who can reach the pod | NetworkPolicy | A forwarding header is believed only from the ingress, so nothing else may connect to the API port. |
 
@@ -244,6 +245,39 @@ counters on its interval (`CRISP_PURGE_INTERVAL_SECS`), which keeps the table
 bounded by the keys active within one budget period. Every replica must run
 with the same `CRISP_LIMIT_*` values; a rolling update that changes one
 briefly enforces both.
+
+### Memory
+
+An upload stays in memory from its first byte until its answer has been sent,
+so how many are in flight at once decides how much memory the server needs. A
+client can hold one open for as long as it keeps sending a byte within
+`CRISP_BODY_IDLE_TIMEOUT_SECS`.
+
+| Variable | Default | Past it, before the body is read |
+| --- | --- | --- |
+| `CRISP_MAX_UPLOADS` | `4` | `503` with `Retry-After` |
+| `CRISP_MAX_UPLOADS_PER_ACCOUNT` | `2` | `429` with `Retry-After` |
+
+These count one pod's uploads, not the deployment's: the memory is the pod's.
+The per-account bound keeps one account from taking every slot.
+
+Set three values together:
+
+- the **memory limit** of the pod, 1 GiB in `deploy/base`;
+- `CRISP_MAX_BUNDLE_BYTES`, the most one upload can be;
+- `CRISP_MAX_UPLOADS`, how many of those there can be.
+
+An upload held open takes about its own size. Publishing it takes about nine
+times that for a moment, because the server decodes, endorses, and stores it:
+about 150 MB for a bundle of 16 MiB. So the limit needs about
+`9 × CRISP_MAX_BUNDLE_BYTES × CRISP_MAX_UPLOADS`, and room for everything else:
+the four that `deploy/base` allows peaked at 0.6 GB when published together,
+eight at 1.2 GB. `CRISP_MAX_CONNECTIONS` does not bound uploads, so leave it to
+the number of clients.
+
+`deploy/base` also sets `MALLOC_MMAP_THRESHOLD_=1048576`, which the C library
+reads. Without it the allocator keeps large buffers after they are freed, and a
+few rounds of four such uploads grew the server past 1 GiB.
 
 ### Client addresses
 
@@ -1005,7 +1039,8 @@ per-replica pool as you add replicas rather than raising `max_connections`.
 
 Scale out for availability and request concurrency; scale up for
 verification, which is CPU-bound: raise the pod's CPU request (and
-`CRISP_VERIFY_CONCURRENCY` with it) and memory. A HorizontalPodAutoscaler on
+`CRISP_VERIFY_CONCURRENCY` with it) and memory (and `CRISP_MAX_UPLOADS`,
+[Memory](#memory)). A HorizontalPodAutoscaler on
 CPU works, within the pool budget above.
 
 ## Observability

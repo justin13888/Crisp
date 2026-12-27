@@ -1,6 +1,6 @@
 //! The API error vocabulary and its RFC 9457 projection.
 //!
-//! Every failure a handler can produce is one of sixteen *kinds*, each a struct
+//! Every failure a handler can produce is one of seventeen *kinds*, each a struct
 //! deriving [`kynos::ApiError`] with a fixed status and a stable,
 //! machine-readable `code` extension member:
 //!
@@ -21,6 +21,7 @@
 //! | [`TooManyRequests`]          | 429    | `rate_limited`              |
 //! | [`Internal`]                 | 500    | `internal`                  |
 //! | [`ServiceUnavailable`]       | 503    | `unavailable`               |
+//! | [`UploadsFull`]              | 503    | `unavailable`               |
 //! | [`StorageFull`]              | 507    | `storage_full`              |
 //!
 //! Each operation then names exactly the kinds it can produce in its own
@@ -39,11 +40,13 @@ mod extension;
 mod moderation;
 mod oidc;
 mod quota;
+mod throttle;
 
 pub use extension::ReportExtension;
 pub use moderation::{AccountSuspended, ReauthenticationRequired, Removed, RemovedConflict};
 pub use oidc::OidcRequired;
 pub use quota::{QuotaExceeded, StorageFull};
+pub use throttle::{RetryAfter, TooManyRequests, UploadsFull};
 
 /// The `type` URI prefix every Crisp problem shares.
 pub const PROBLEM_BASE: &str = "urn:crisp:problem:";
@@ -64,7 +67,8 @@ pub mod code {
     pub const CONFLICT: &str = "conflict";
     /// A bundle failed the A–E verification pipeline.
     pub const VERIFICATION_FAILED: &str = "verification_failed";
-    /// An operation's rate-limit budget is exhausted.
+    /// An operation's rate-limit budget is exhausted, or the account has too
+    /// many uploads in flight.
     pub const RATE_LIMITED: &str = "rate_limited";
     /// A publish would exceed one of the account's storage quotas.
     pub const QUOTA_EXCEEDED: &str = "quota_exceeded";
@@ -78,7 +82,8 @@ pub mod code {
     pub const OIDC_REQUIRED: &str = "oidc_required";
     /// An unexpected server-side failure.
     pub const INTERNAL: &str = "internal";
-    /// The database is unreachable or overloaded; retry later.
+    /// The database is unreachable or overloaded, or the server holds as many
+    /// uploads as it can; retry later.
     pub const UNAVAILABLE: &str = "unavailable";
 }
 
@@ -247,54 +252,6 @@ impl VerificationFailed {
             detail,
             report: ReportExtension(Box::new(report)),
         }
-    }
-}
-
-/// The `Retry-After` header a [`TooManyRequests`] answer carries.
-#[derive(Debug, kynos::HeaderParams)]
-pub struct RetryAfter {
-    /// Whole seconds until the request would be allowed (at least 1).
-    #[header(rename = "Retry-After")]
-    retry_after: u64,
-}
-
-/// The caller exhausted an operation's rate-limit budget (see
-/// [`crate::limits`]).
-#[derive(Debug, thiserror::Error, ApiError)]
-#[error("{detail}")]
-#[problem(
-    base = PROBLEM_BASE,
-    status = 429,
-    title = "Too many requests",
-    extension(code = code::RATE_LIMITED)
-)]
-pub struct TooManyRequests {
-    /// Which budget was exhausted and when to retry.
-    detail: String,
-    /// When the client may retry.
-    #[problem(headers)]
-    retry: RetryAfter,
-}
-
-impl TooManyRequests {
-    /// A refusal of `operation` for `wait`, rounded up to whole seconds and
-    /// never less than one.
-    #[must_use]
-    pub fn new(operation: &str, wait: std::time::Duration) -> Self {
-        let mut retry_after = wait.as_secs();
-        if wait.subsec_nanos() > 0 || retry_after == 0 {
-            retry_after += 1;
-        }
-        Self {
-            detail: format!("the {operation} rate limit is exhausted; retry in {retry_after}s"),
-            retry: RetryAfter { retry_after },
-        }
-    }
-
-    /// The `Retry-After` value, in whole seconds.
-    #[must_use]
-    pub const fn retry_after_secs(&self) -> u64 {
-        self.retry.retry_after
     }
 }
 
