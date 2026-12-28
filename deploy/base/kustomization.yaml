@@ -30,6 +30,6 @@ configMapGenerator:
       - CRISP_PLATFORM_RETIRED_SEEDS=
 images:
   - name: ghcr.io/justin13888/crisp-server
-    newTag: 0.1.0-rc.2
+    newTag: 0.1.0-rc.3
   - name: ghcr.io/justin13888/crisp-web
-    newTag: 0.1.0-rc.2
+    newTag: 0.1.0-rc.3
