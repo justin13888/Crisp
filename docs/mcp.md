@@ -79,7 +79,7 @@ Each [release](https://github.com/justin13888/Crisp/releases) carries
 
    ```bash
    TARGET=x86_64-unknown-linux-gnu
-   base=https://github.com/justin13888/Crisp/releases/download/v0.1.0-rc.2
+   base=https://github.com/justin13888/Crisp/releases/download/v0.1.0-rc.3
    curl -fLO "$base/crisp-mcp-$TARGET.tar.gz"
    curl -fLO "$base/SHA256SUMS"
    ```
